@@ -34,7 +34,7 @@ Toggle **HANYA RESI FRESH (BELUM DIJEMPUT)** menyaring hasil: hanya resi yang se
 Catatan hasil:
 
 - **TUJUAN** = nama hub terakhir/terdekat (mis. `Cijaku Hub`), **ALAMAT TUJUAN** = kecamatan/kabupaten/provinsi hub tersebut.
-- **STATUS PAKET** = deskripsi checkpoint yang cocok (tanggal/jam yang dicari) atau checkpoint terakhir untuk lacak per resi.
+- Untuk hasil pencarian: **TGL./JAM COCOK** = checkpoint yang membuat resi itu muncul, **STATUS SAAT COCOK** = status pada checkpoint tersebut, sedangkan **STATUS TERKINI** dan **UPDATE TERAKHIR** selalu data terakhir paket.
 - Tombol **detail (n)** membuka seluruh riwayat checkpoint beserta hub + alamat tiap checkpoint.
 - SPX tidak mengirim nama/alamat penerima maupun pengirim, jadi kolom itu tidak ditampilkan. Nomor pesanan Shopee (`sls_tn`) ikut ditampilkan bila ada.
 

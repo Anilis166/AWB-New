@@ -11,7 +11,7 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261203143351";
+import { getGuestUser } from "./guest.js?v=20261203144810";
 import {
   buildSpxResult,
   buildSpxScanJobs,
@@ -26,7 +26,7 @@ import {
   parseSpxAwbList,
   parseSpxSerialRanges,
   SPX_PREFIXES,
-} from "./spx-data.js?v=20261203143351";
+} from "./spx-data.js?v=20261203144810";
 
 // ── Constants ──
 const PREFIX = "0046";
@@ -499,11 +499,15 @@ async function trackSpxSearch(
           const freshOk = !onlyFreshResiEnabled() || isFreshSpxEntry(entry);
           if (cityOk && freshOk) {
             const result = buildSpxResult(awb, new Map([[normalizeResi(awb), entry]]));
+            // TANGGAL/JAM = checkpoint yang cocok (kenapa resi ini muncul),
+            // sedangkan status & catatan tetap data terakhir paket.
             result.tanggal = hit.dateTime.date;
             result.jam = hit.dateTime.time;
-            result.lastUpdate = `${hit.dateTime.date} ${hit.dateTime.time}`;
-            result.status = hit.record.status || result.status;
-            result.trackingNote = hit.record.description || result.trackingNote;
+            result.matchDate = hit.dateTime.date;
+            result.matchTime = hit.dateTime.time;
+            result.matchStatus = hit.record.status;
+            result.matchNote = hit.record.description;
+            result.matchLocation = hit.record.location_name;
             results.push(result);
             renderResults();
             log(`✓ ${awb} — ${result.tanggal} ${result.jam} — ${result.status} — ${result.destination}`, "success");
@@ -700,9 +704,11 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
           const result = buildSpxResult(match.awb, new Map([[normalizeResi(match.awb), entry]]));
           result.tanggal = matchedDate;
           result.jam = matchedTime;
-          result.lastUpdate = `${matchedDate} ${matchedTime}`;
-          result.status = hit?.record?.status || match.matched_status || result.status;
-          result.trackingNote = hit?.record?.description || match.matched_note || result.trackingNote;
+          result.matchDate = matchedDate;
+          result.matchTime = matchedTime;
+          result.matchStatus = hit?.record?.status || match.matched_status || "";
+          result.matchNote = hit?.record?.description || match.matched_note || "";
+          result.matchLocation = hit?.record?.location_name || match.matched_location || "";
           results.push(result);
           renderResults();
           log(`✓ ${match.awb} — ${matchedDate} ${matchedTime} — ${result.status} — ${result.destination}`, "success");
@@ -1772,12 +1778,13 @@ function btnExportClick() {
   sb += '  <Worksheet ss:Name="AWB Export">\n';
   sb += '    <Table>\n';
   sb += '      <Row>\n';
-  for (const header of ["AWB", "Status", "Tujuan", "Alamat Tujuan", "Status Paket", "Tanggal", "Jam", "Update Terakhir", "No. Pesanan"])
+  for (const header of ["AWB", "Status", "Tujuan", "Alamat Tujuan", "Status Terkini", "Cocok Pada", "Update Terakhir", "No. Pesanan"])
     sb += `        <Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml(header)}</Data></Cell>\n`;
   sb += '      </Row>\n';
   for (const r of results) {
     sb += '      <Row>\n';
-    for (const val of [r.awb, r.status, r.destination, r.destinationAddress, r.trackingNote, r.tanggal, r.jam, r.lastUpdate, r.orderId])
+    const matchText = r.matchDate ? `${r.matchDate} ${r.matchTime} ${r.matchStatus || ""}`.trim() : "";
+    for (const val of [r.awb, r.status, r.destination, r.destinationAddress, r.trackingNote, matchText, r.lastUpdate, r.orderId])
       sb += `        <Cell><Data ss:Type="String">${escapeXml(val || "")}</Data></Cell>\n`;
     sb += '      </Row>\n';
   }
@@ -2087,11 +2094,13 @@ function createResultCard(item, hideAwb) {
     </div>
     <div class="result-card-info-label">INFORMASI PENGIRIMAN</div>
     <div class="result-card-grid">
-      <div class="result-field-row"><span class="result-field-label">TANGGAL</span><span class="result-field-value value-mono">${escapeXml(item.tanggal)}</span></div>
-      <div class="result-field-row"><span class="result-field-label">JAM</span><span class="result-field-value value-mono">${escapeXml(item.jam)}</span></div>
+      <div class="result-field-row"><span class="result-field-label">${item.matchDate ? "TGL. COCOK" : "TANGGAL"}</span><span class="result-field-value value-mono">${escapeXml(item.tanggal)}</span></div>
+      <div class="result-field-row"><span class="result-field-label">${item.matchDate ? "JAM COCOK" : "JAM"}</span><span class="result-field-value value-mono">${escapeXml(item.jam)}</span></div>
+      ${item.matchStatus ? `<div class="result-field-row"><span class="result-field-label">STATUS SAAT COCOK</span><span class="result-field-value">${escapeXml(item.matchStatus)}${item.matchNote ? ` — ${escapeXml(item.matchNote)}` : ""}</span></div>` : ""}
       <div class="result-field-row"><span class="result-field-label">TUJUAN</span><span class="result-field-value">${escapeXml(item.destination || "-")}</span></div>
       <div class="result-field-row"><span class="result-field-label">ALAMAT TUJUAN</span><span class="result-field-value">${escapeXml(item.destinationAddress || "-")}</span></div>
-      <div class="result-field-row"><span class="result-field-label">STATUS PAKET</span><span class="result-field-value">${escapeXml(item.trackingNote || "-")}</span></div>
+      <div class="result-field-row"><span class="result-field-label">STATUS TERKINI</span><span class="result-field-value">${escapeXml(item.trackingNote || "-")}</span></div>
+      ${item.matchDate ? `<div class="result-field-row"><span class="result-field-label">UPDATE TERAKHIR</span><span class="result-field-value value-mono">${escapeXml(item.lastUpdate || "-")}</span></div>` : ""}
       ${item.orderId ? `<div class="result-field-row"><span class="result-field-label">NO. PESANAN</span><span class="result-field-value value-mono">${escapeXml(item.orderId)}</span></div>` : ""}
     </div>
     <hr class="result-card-divider">
