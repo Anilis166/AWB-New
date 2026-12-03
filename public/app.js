@@ -11,7 +11,7 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261203134839";
+import { getGuestUser } from "./guest.js?v=20261203143351";
 import {
   buildSpxResult,
   buildSpxScanJobs,
@@ -20,12 +20,13 @@ import {
   formatSpxAddress,
   formatSpxAwb,
   humanizeSpxStatus,
+  isFreshSpxEntry,
   matchSpxCheckpoint,
   normalizeResi,
   parseSpxAwbList,
   parseSpxSerialRanges,
   SPX_PREFIXES,
-} from "./spx-data.js?v=20261203134839";
+} from "./spx-data.js?v=20261203143351";
 
 // ── Constants ──
 const PREFIX = "0046";
@@ -471,11 +472,12 @@ async function trackSpxSearch(
   results = [];
   startTime = Date.now();
   log(`=== PENCARIAN SPX: TANGGAL/BULAN + JAM ===`, "system");
-  log(`Target=${targetDate} | Jam=${jam || "semua"} | Sumber=${source} | Resi=${awbs.length}${kota ? ` | Kota=${kota}` : ""}`, "info");
+  log(`Target=${targetDate} | Jam=${jam || "semua"} | Sumber=${source} | Resi=${awbs.length}${kota ? ` | Kota=${kota}` : ""} | Fresh=${onlyFreshResiEnabled() ? "hanya resi baru" : "semua"}`, "info");
 
   let nextIndex = 0;
   let checked = 0;
   let errors = 0;
+  let skippedFresh = 0;
   const worker = async () => {
     while (!cts.cancelled) {
       const index = nextIndex++;
@@ -493,7 +495,9 @@ async function trackSpxSearch(
             hit.record?.location_address,
             hit.record?.description,
           ].filter(Boolean).join(" ");
-          if (!kota || matchDestination(areaText, kota)) {
+          const cityOk = !kota || matchDestination(areaText, kota);
+          const freshOk = !onlyFreshResiEnabled() || isFreshSpxEntry(entry);
+          if (cityOk && freshOk) {
             const result = buildSpxResult(awb, new Map([[normalizeResi(awb), entry]]));
             result.tanggal = hit.dateTime.date;
             result.jam = hit.dateTime.time;
@@ -503,6 +507,8 @@ async function trackSpxSearch(
             results.push(result);
             renderResults();
             log(`✓ ${awb} — ${result.tanggal} ${result.jam} — ${result.status} — ${result.destination}`, "success");
+          } else if (cityOk && !freshOk) {
+            skippedFresh++;
           }
         }
       } catch (error) {
@@ -525,8 +531,8 @@ async function trackSpxSearch(
     renderResultsNow();
     updateStats(new Date(Date.now() - startTime), checked);
     log(cts.cancelled
-      ? `Pencarian SPX dihentikan. Dipindai ${checked}, cocok ${results.length}.`
-      : `Pencarian SPX selesai. Dipindai ${checked}, cocok ${results.length}.`, cts.cancelled ? "warning" : "success");
+      ? `Pencarian SPX dihentikan. Dipindai ${checked}, cocok ${results.length}${skippedFresh ? `, dilewati ${skippedFresh} (sudah bergerak)` : ""}.`
+      : `Pencarian SPX selesai. Dipindai ${checked}, cocok ${results.length}${skippedFresh ? `, dilewati ${skippedFresh} (sudah bergerak)` : ""}.`, cts.cancelled ? "warning" : "success");
   } finally {
     cts = null;
     setButtonsDisabled(false);
@@ -540,6 +546,8 @@ async function trackSpxSearch(
 // nomor dipindai satu per satu lalu checkpoint-nya dicocokkan.
 // ═══════════════════════════════════════════════════════
 const SPX_SCAN_CHUNK = 500;
+// Jendela pencarian otomatis di sekitar resi jangkar (NOMOR RESI).
+const SPX_ANCHOR_RADIUS = 1000;
 // Mode acak: chunk kecil supaya hasil pertama cepat keluar.
 const SPX_SCAN_RANDOM_CHUNK = 60;
 // Satu chunk pada satu waktu: SPX membalas "Too many requests" kalau
@@ -550,18 +558,31 @@ function spxScanRangesFromInput() {
   const raw = document.getElementById("txtSpxRange").value.trim();
   if (raw) return parseSpxSerialRanges(raw);
 
-  // Belum diisi: turunkan prefix dari resi yang ditempel di NOMOR RESI.
+  // Belum diisi: pakai resi di NOMOR RESI sebagai jangkar, lalu pindai
+  // ±1000 nomor di sekitarnya. Blok serial lama isinya paket yang sudah
+  // terkirim; resi baru selalu muncul dekat nomor yang dicetak belakangan.
   const awbs = parseSpxAwbList(document.getElementById("txtAwb").value);
-  const prefixes = [...new Set(awbs.map((awb) => normalizeResi(awb).replace(/^SPXID/, "").slice(0, 6))
-    .filter((prefix) => /^\d{6}$/.test(prefix)))];
-  if (prefixes.length === 0) return null;
-
-  const known = prefixes.filter((prefix) => SPX_PREFIXES.includes(prefix));
-  const unknown = prefixes.filter((prefix) => !SPX_PREFIXES.includes(prefix));
-  if (unknown.length > 0) {
-    log(`Prefix tidak dikenal diabaikan: ${unknown.join(", ")}. Prefix valid: ${SPX_PREFIXES.join(", ")}.`, "warning");
+  const ranges = [];
+  for (const awb of awbs) {
+    const digits = normalizeResi(awb).replace(/^SPXID/, "").replace(/B$/, "");
+    if (!/^\d{11}$/.test(digits)) continue;
+    const prefix = digits.slice(0, 6);
+    const serial = Number(digits.slice(6));
+    ranges.push({
+      prefix,
+      from: Math.max(0, serial - SPX_ANCHOR_RADIUS),
+      to: Math.min(99999, serial + SPX_ANCHOR_RADIUS),
+    });
   }
-  return known.map((prefix) => ({ prefix, from: 0, to: 99999 }));
+  if (ranges.length > 0) {
+    log(`Rentang otomatis dari resi: ${ranges.map((r) => `${r.prefix}:${r.from}-${r.to}`).join(", ")} (jangkar ±${SPX_ANCHOR_RADIUS}).`, "info");
+    return ranges;
+  }
+  return null;
+}
+
+function onlyFreshResiEnabled() {
+  return Boolean(document.getElementById("chkOnlyFresh")?.checked);
 }
 
 async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
@@ -585,7 +606,7 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
   renderResultsNow();
   const total = countSpxSerials(ranges);
   log("=== SCAN SPX: RENTANG NOMOR + TANGGAL/JAM ===", "system");
-  log(`Mode=${randomMode ? "ACAK" : "URUT"}${target ? ` | Target hasil=${target}` : ""} | Target=${targetDate} | Jam=${timeRange ? `${Math.floor(timeRange.start / 60)}:${String(timeRange.start % 60).padStart(2, "0")}-${Math.floor(timeRange.end / 60)}:${String(timeRange.end % 60).padStart(2, "0")}` : "semua"} | Nomor=${total.toLocaleString("id-ID")}${kota ? ` | Kota=${kota}` : ""}`, "info");
+  log(`Mode=${randomMode ? "ACAK" : "URUT"}${target ? ` | Target hasil=${target}` : ""} | Target=${targetDate} | Jam=${timeRange ? `${Math.floor(timeRange.start / 60)}:${String(timeRange.start % 60).padStart(2, "0")}-${Math.floor(timeRange.end / 60)}:${String(timeRange.end % 60).padStart(2, "0")}` : "semua"} | Nomor=${total.toLocaleString("id-ID")}${kota ? ` | Kota=${kota}` : ""} | Fresh=${onlyFreshResiEnabled() ? "hanya resi baru" : "semua"}`, "info");
   log(`Rentang: ${ranges.map((r) => `${r.prefix}:${r.from}-${r.to}`).join(", ")}`, "system");
 
   const timeParam = timeRange
@@ -595,6 +616,7 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
   let scanned = 0;
   let found = 0;
   let failed = 0;
+  let skippedFresh = 0;
   const seen = new Set();
 
   const runChunk = async (prefix, from, to) => {
@@ -667,6 +689,10 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
             match.matched_note,
           ].filter(Boolean).join(" ");
           if (kota && !matchDestination(areaText, kota)) continue;
+          if (onlyFreshResiEnabled() && !isFreshSpxEntry(entry)) {
+            skippedFresh++;
+            continue;
+          }
 
           seen.add(match.awb);
           const matchedDate = hit?.dateTime?.date || match.matched_date;
@@ -689,7 +715,7 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
 
         updateStats(new Date(Date.now() - startTime), scanned);
         const progressPct = total ? ((scanned / total) * 100).toFixed(1) : "0";
-        log(`Scan ${job.prefix} ${job.from}-${job.to} | ${scanned.toLocaleString("id-ID")}/${total.toLocaleString("id-ID")} (${progressPct}%) | valid=${found} | cocok=${results.length}${failed ? ` | gagal=${failed}` : ""}`, "info");
+        log(`Scan ${job.prefix} ${job.from}-${job.to} | ${scanned.toLocaleString("id-ID")}/${total.toLocaleString("id-ID")} (${progressPct}%) | valid=${found} | cocok=${results.length}${skippedFresh ? ` | dilewati=${skippedFresh}` : ""}${failed ? ` | gagal=${failed}` : ""}`, "info");
       } catch (error) {
         if (cts.cancelled) return;
         failed++;
@@ -703,13 +729,13 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
     renderResultsNow();
     updateStats(new Date(Date.now() - startTime), scanned);
     if (reachedTarget) {
-      log(`Target tercapai: ${results.length} hasil. Scan dihentikan lebih awal (${scanned.toLocaleString("id-ID")} nomor dipindai).`, "success");
+      log(`Target tercapai: ${results.length} hasil. Scan dihentikan lebih awal (${scanned.toLocaleString("id-ID")} nomor dipindai${skippedFresh ? `, ${skippedFresh} dilewati karena sudah bergerak` : ""}).`, "success");
     } else if (cts.cancelled) {
-      log(`Scan SPX dihentikan. Dipindai ${scanned.toLocaleString("id-ID")}, cocok ${results.length}.`, "warning");
+      log(`Scan SPX dihentikan. Dipindai ${scanned.toLocaleString("id-ID")}, cocok ${results.length}${skippedFresh ? `, dilewati ${skippedFresh}` : ""}.`, "warning");
     } else if (target > 0 && results.length < target) {
-      log(`Rentang habis sebelum target (${results.length}/${target}). Dipindai ${scanned.toLocaleString("id-ID")}, valid ${found}${failed ? `, gagal ${failed}` : ""}.`, "warning");
+      log(`Rentang habis sebelum target (${results.length}/${target}). Dipindai ${scanned.toLocaleString("id-ID")}, valid ${found}${skippedFresh ? `, dilewati ${skippedFresh} (sudah bergerak)` : ""}${failed ? `, gagal ${failed}` : ""}.`, "warning");
     } else {
-      log(`Scan SPX selesai. Dipindai ${scanned.toLocaleString("id-ID")}, valid ${found}, cocok ${results.length}${failed ? `, gagal ${failed}` : ""}.`, "success");
+      log(`Scan SPX selesai. Dipindai ${scanned.toLocaleString("id-ID")}, valid ${found}, cocok ${results.length}${skippedFresh ? `, dilewati ${skippedFresh} (sudah bergerak)` : ""}${failed ? `, gagal ${failed}` : ""}.`, "success");
     }
   } finally {
     cts = null;

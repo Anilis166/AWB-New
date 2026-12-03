@@ -27,7 +27,9 @@ Ada dua alur, sama seperti web SiCepat sebelumnya:
 063564
 ```
 
-Satu baris satu rentang; prefix tanpa rentang berarti `00000-99999`. Kalau kolom rentang kosong, prefix diambil dari resi yang ditempel di NOMOR RESI. Prefix yang dikenal: `061609`, `063564`, `065212`, `066178`, `068265`. Timestamp dibandingkan dalam WIB dengan toleransi ±5 menit.
+Satu baris satu rentang; prefix tanpa rentang berarti `00000-99999`. Kalau kolom rentang kosong, dipakai resi di **NOMOR RESI** sebagai jangkar: aplikasi memindai ±1.000 nomor di sekitar resi itu (blok cetakan terbaru), bukan seluruh 100.000. Prefix apa pun yang 6 digit diterima, jadi prefix baru tidak perlu didaftarkan dulu. Timestamp dibandingkan dalam WIB dengan toleransi ±5 menit.
+
+Toggle **HANYA RESI FRESH (BELUM DIJEMPUT)** menyaring hasil: hanya resi yang seluruh checkpoint-nya masih sebatas pembuatan/manifest (`SLSTN Created`, `Manifested`) — belum ada pickup, sortir, atau linehaul. Cocok untuk mencari resi baru yang belum diserahkan ke kurir; kalau dinyalakan untuk tanggal lama, hasilnya biasanya kosong karena paketnya sudah bergerak.
 
 Catatan hasil:
 

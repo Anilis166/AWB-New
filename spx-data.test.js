@@ -8,6 +8,7 @@ import {
   formatSpxAddress,
   formatSpxAwb,
   humanizeSpxStatus,
+  isFreshSpxEntry,
   iterateSpxAwbSerials,
   matchSpxCheckpoint,
   parseSpxAwbList,
@@ -63,6 +64,15 @@ test("maps live SPX tracking into the shared result-card format", () => {
   assert.equal(result.history[0].date, "2026-11-21 10:30");
   assert.equal(result.history[0].description, "Paket diproses");
   assert.equal(result.history[0].location, `Cikarang DC — ${address}`);
+});
+
+test("detects fresh resi that has not been picked up yet", () => {
+  assert.equal(isFreshSpxEntry({ records: [{ status_raw: "SLSTN Created" }, { status_raw: "Manifested" }] }), true);
+  assert.equal(isFreshSpxEntry({ records: [{ status_raw: "SLSTN Created" }] }), true);
+  assert.equal(isFreshSpxEntry({ records: [{ status_raw: "SLSTN Created" }, { status_raw: "Pickup From Domestic Seller" }] }), false);
+  assert.equal(isFreshSpxEntry({ records: [{ status_raw: "Out For Delivery" }] }), false);
+  assert.equal(isFreshSpxEntry({ records: [] }), false);
+  assert.equal(isFreshSpxEntry(null), false);
 });
 
 test("labels SPX statuses in Indonesian", () => {
@@ -139,10 +149,12 @@ test("parses serial range lines, including bare prefixes and comments", () => {
   assert.equal(countSpxSerials(parseSpxSerialRanges("065212:1-10\n066178:1-5")), 15);
 });
 
-test("rejects unknown prefixes and inverted ranges", () => {
-  assert.throws(() => parseSpxSerialRanges("999999:1-10"), /belum dikenal/);
+test("rejects malformed and inverted ranges", () => {
   assert.throws(() => parseSpxSerialRanges("065212:900-100"), /terbalik/);
   assert.throws(() => parseSpxSerialRanges("bukan-angka"), /tidak valid/);
+  assert.throws(() => parseSpxSerialRanges("065212:1-100000"), /tidak valid/);
+  // Prefix baru yang belum ada di daftar tetap tetap diterima.
+  assert.deepEqual(parseSpxSerialRanges("071234:1-2"), [{ prefix: "071234", from: 1, to: 2 }]);
 });
 
 test("iterates every AWB in a range exactly once, in order", () => {

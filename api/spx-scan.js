@@ -10,7 +10,7 @@
 // per bongkahan (chunk) lalu mengumpulkan hasilnya sendiri.
 
 import { createHash } from "node:crypto";
-import { formatSpxDateTime, matchSpxCheckpoint, SPX_PREFIXES } from "../public/spx-data.js";
+import { formatSpxDateTime, matchSpxCheckpoint } from "../public/spx-data.js";
 
 const SPX_BASE = "https://spx.co.id";
 const SPX_SALT = "MGViZmZmZTYzZDJhNDgxY2Y1N2ZlN2Q1ZWJkYzlmZDY=";
@@ -136,10 +136,10 @@ export default async function handler(req, res) {
   const timeRange = parseTimeRange(req.query?.time);
   const matchOnly = String(req.query?.matchOnly ?? "1") !== "0";
 
-  if (!/^\d{6}$/.test(prefix) || !SPX_PREFIXES.includes(prefix)) {
+  if (!/^\d{6}$/.test(prefix)) {
     return res.status(400).json({
       ok: false,
-      error: `Prefix tidak valid. Gunakan salah satu: ${SPX_PREFIXES.join(", ")}`,
+      error: "Prefix harus 6 digit angka.",
     });
   }
   if (!Number.isInteger(from) || !Number.isInteger(to) || from < 0 || to > 99999 || from > to) {

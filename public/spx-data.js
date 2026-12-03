@@ -81,6 +81,20 @@ export function humanizeSpxStatus(status) {
   return SPX_STATUS_LABELS[raw] || raw;
 }
 
+// Status yang menandakan resi baru dibuat dan belum disentuh kurir.
+export const SPX_PRE_PICKUP_STATUSES = ["SLSTN Created", "Manifested"];
+
+// Resi "fresh": seluruh checkpoint masih sebatas pembuatan/manifest,
+// belum ada pickup/dropoff/sortir/linehaul.
+export function isFreshSpxEntry(entry) {
+  const records = Array.isArray(entry?.records) ? entry.records : [];
+  if (records.length === 0) return false;
+  return records.every((record) => {
+    const raw = String(record.status_raw || record.status || record.tracking_name || "").trim();
+    return SPX_PRE_PICKUP_STATUSES.includes(raw);
+  });
+}
+
 // Alamat SPX mentah: "ID BANTEN KAB. LEBAK CIJAKU  73V3+2H7, Kec. Cijaku, Kabupaten Lebak, Banten"
 // → "Kec. Cijaku, Kabupaten Lebak, Banten"
 export function formatSpxAddress(value) {
@@ -222,11 +236,8 @@ export function parseSpxSerialRanges(value) {
       throw new Error(`Baris "${line}" tidak valid. Contoh: 065212:64000-66000`);
     }
     const prefix = match[1];
-    if (!SPX_PREFIXES.includes(prefix)) {
-      throw new Error(
-        `Prefix ${prefix} belum dikenal. Gunakan salah satu: ${SPX_PREFIXES.join(", ")}`,
-      );
-    }
+    // Prefix tidak lagi dibatasi daftar tetap: SPX memakai prefix baru dari
+    // waktu ke waktu, dan resi baru tidak akan ketemu kalau prefix ditolak.
     const from = match[2] ? Number(match[2]) : SERIAL_MIN;
     const to = match[3] ? Number(match[3]) : match[2] ? Number(match[2]) : SERIAL_MAX;
     if (from > to) throw new Error(`Rentang ${line} terbalik (awal > akhir).`);
