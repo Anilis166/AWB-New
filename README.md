@@ -31,6 +31,8 @@ Satu baris satu rentang; prefix tanpa rentang berarti `00000-99999`. Kalau kolom
 
 Toggle **HANYA RESI FRESH (BELUM DIJEMPUT)** menyaring hasil: hanya resi yang seluruh checkpoint-nya masih sebatas pembuatan/manifest (`SLSTN Created`, `Manifested`) — belum ada pickup, sortir, atau linehaul. Cocok untuk mencari resi baru yang belum diserahkan ke kurir; kalau dinyalakan untuk tanggal lama, hasilnya biasanya kosong karena paketnya sudah bergerak.
 
+Selama scan/pencarian berjalan ada tombol **⏸ Pause** (berubah jadi **▶ Lanjut**) dan **⏹ Stop**. Jeda menghentikan pengambilan potongan berikutnya tanpa menghapus hasil yang sudah muncul; Stop juga tidak mengosongkan layar — hasil terakhir tetap ditampilkan supaya bisa dibaca atau diekspor. Tombol **↻ Reset** tetap menghapus semuanya.
+
 Catatan hasil:
 
 - **TUJUAN** = nama hub terakhir/terdekat (mis. `Cijaku Hub`), **ALAMAT TUJUAN** = kecamatan/kabupaten/provinsi hub tersebut.

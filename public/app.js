@@ -11,7 +11,7 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261203144810";
+import { getGuestUser } from "./guest.js?v=20261203150257";
 import {
   buildSpxResult,
   buildSpxScanJobs,
@@ -26,7 +26,7 @@ import {
   parseSpxAwbList,
   parseSpxSerialRanges,
   SPX_PREFIXES,
-} from "./spx-data.js?v=20261203144810";
+} from "./spx-data.js?v=20261203150257";
 
 // ── Constants ──
 const PREFIX = "0046";
@@ -39,6 +39,7 @@ const SAVE_EVERY = 100;
 let results = [];
 let cts = null; // { cancelled: false }
 let _paused = false; // true = pause (keep scan UI), false = stop/reset
+let _spxPaused = false; // pause khusus scan/pencarian SPX
 let nextResolver = null;
 let startTime = null;
 let ml = null;
@@ -459,10 +460,11 @@ async function trackSpxSearch(
 
   setButtonsDisabled(true);
   document.getElementById("btnStop").classList.remove("hidden");
-  document.getElementById("btnPause").classList.add("hidden");
   const controller = new AbortController();
+  _spxPaused = false;
   cts = {
     cancelled: false,
+    spx: true,
     signal: controller.signal,
     abort() {
       this.cancelled = true;
@@ -480,6 +482,10 @@ async function trackSpxSearch(
   let skippedFresh = 0;
   const worker = async () => {
     while (!cts.cancelled) {
+      if (_spxPaused) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        continue;
+      }
       const index = nextIndex++;
       if (index >= awbs.length) return;
       const awb = formatSpxAwb(awbs[index]);
@@ -594,10 +600,11 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
   const target = Math.max(0, Number(options.target) || 0);
   setButtonsDisabled(true);
   document.getElementById("btnStop").classList.remove("hidden");
-  document.getElementById("btnPause").classList.add("hidden");
   const controller = new AbortController();
+  _spxPaused = false;
   cts = {
     cancelled: false,
+    spx: true,
     signal: controller.signal,
     abort() {
       this.cancelled = true;
@@ -652,6 +659,10 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
 
   const worker = async () => {
     while (!cts.cancelled && !reachedTarget && queueIndex < queue.length) {
+      if (_spxPaused) {
+        await new Promise((resolve) => setTimeout(resolve, 200));
+        continue;
+      }
       const job = queue[queueIndex++];
       try {
         const payload = await runChunk(job.prefix, job.from, job.to);
@@ -669,6 +680,12 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
         }
 
         for (const match of payload.matches || []) {
+          if (_spxPaused) {
+            // Jeda di tengah potongan: kembalikan potongan ini ke antrean
+            // supaya sisa nomornya diperiksa lagi setelah ▶ Lanjut.
+            queue.push({ prefix: job.prefix, from: job.from, to: job.to });
+            break;
+          }
           if (!match.matched_date) continue;
           if (seen.has(match.awb)) continue;
 
@@ -1702,6 +1719,7 @@ function buildFallbackMids(targetDate, targetArea, timeRange, seedMid, midOrder,
 // ═══════════════════════════════════════════════════════
 function btnResetClick() {
   if (nextResolver) nextResolver(false);
+  _spxPaused = false;
   if (cts?.abort) {
     cts.abort();
     log("Scan dibatalkan oleh reset.", "warning");
@@ -1726,23 +1744,51 @@ function btnResetClick() {
 
 function btnStopClick() {
   if (nextResolver) nextResolver(false);
+  const isSpx = Boolean(cts?.spx);
+  _spxPaused = false;
   if (cts?.abort) {
-    log("Stop — membatalkan scan...", "warning");
+    log(
+      isSpx
+        ? `Stop — pencarian dihentikan. ${results.length} hasil yang sudah didapat tetap ditampilkan.`
+        : "Stop — membatalkan scan...",
+      "warning",
+    );
     cts.abort();
   }
-  // Clear results + render empty state
-  results = [];
-  renderResultsNow();
-  updateStats(new Date(0));
+  // Scan SPX: biarkan hasil yang sudah ada di layar. Mode lama (SiCepat)
+  // tetap membersihkan dashboard.
+  if (!isSpx) {
+    results = [];
+    renderResultsNow();
+    updateStats(new Date(0));
+  }
 }
 
 function btnPauseClick() {
   if (nextResolver) nextResolver(false);
+  if (cts?.spx) {
+    if (!cts.cancelled) {
+      _spxPaused = true;
+      const btnPause = document.getElementById("btnPause");
+      btnPause.innerHTML = "▶ Lanjut";
+      btnPause.onclick = btnSpxResumeClick;
+      log(`⏸ Dijeda. ${results.length} hasil tetap tersimpan; potongan yang sedang jalan diselesaikan dulu (±2-4 detik). Klik ▶ Lanjut untuk meneruskan, atau ⏹ Stop untuk berhenti.`, "warning");
+    }
+    return;
+  }
   if (cts?.abort) {
     _paused = true;
     log("⏸ Pause — scan dijeda. Progress disimpan.", "warning");
     cts.abort();
   }
+}
+
+function btnSpxResumeClick() {
+  _spxPaused = false;
+  const btnPause = document.getElementById("btnPause");
+  btnPause.innerHTML = "⏸ Pause";
+  btnPause.onclick = btnPauseClick;
+  log("▶ Lanjut — pencarian SPX diteruskan.", "system");
 }
 
 function btnResumeClick() {
