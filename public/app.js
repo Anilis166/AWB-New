@@ -11,7 +11,7 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261203151718";
+import { getGuestUser } from "./guest.js?v=20261203152845";
 import {
   buildSpxResult,
   buildSpxScanJobs,
@@ -21,13 +21,12 @@ import {
   formatSpxAwb,
   humanizeSpxStatus,
   isFreshSpxEntry,
-  matchSpxCheckpoint,
   matchSpxCreation,
   normalizeResi,
   parseSpxAwbList,
   parseSpxSerialRanges,
   SPX_PREFIXES,
-} from "./spx-data.js?v=20261203151718";
+} from "./spx-data.js?v=20261203152845";
 
 // ── Constants ──
 const PREFIX = "0046";
@@ -596,15 +595,10 @@ function onlyFreshResiEnabled() {
   return Boolean(document.getElementById("chkOnlyFresh")?.checked);
 }
 
-// Cocokkan berdasarkan jam cetak resi (SLSTN Created), bukan checkpoint apa pun.
-function creationOnlyEnabled() {
-  return Boolean(document.getElementById("chkMatchCreation")?.checked);
-}
-
+// Pencarian selalu memakai jam cetak resi (SLSTN Created), bukan jam update
+// terakhir. Fallback ke checkpoint paling awal kalau status cetak tidak ada.
 function matchSpxByMode(records, targetDate, timeRange, tolerance = 5) {
-  return creationOnlyEnabled()
-    ? matchSpxCreation(records, targetDate, timeRange, tolerance)
-    : matchSpxCheckpoint(records, targetDate, timeRange, tolerance);
+  return matchSpxCreation(records, targetDate, timeRange, tolerance);
 }
 
 async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
@@ -651,7 +645,7 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
       matchOnly: "1",
     });
     if (timeParam) query.set("time", timeParam);
-    if (creationOnlyEnabled()) query.set("creationOnly", "1");
+    query.set("creationOnly", "1");
     const response = await fetch(`/api/spx-scan?${query}`, { signal: controller.signal });
     const payload = await response.json();
     if (!response.ok || !payload?.ok) {

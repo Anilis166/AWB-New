@@ -36,10 +36,10 @@ Selama scan/pencarian berjalan ada tombol **⏸ Pause** (berubah jadi **▶ Lanj
 Catatan hasil:
 
 - **AWAL CETAK RESI** = checkpoint paling awal (`SLSTN Created` / `Manifested`), yaitu saat nomor resi dibuat/dicetak.
-- Toggle **COCOK WAKTU CETAK RESI (AWAL)** (aktif secara default) membuat pencarian mencocokkan jam cetak resi dengan kolom TANGGAL/JAM — bukan checkpoint transit. Matikan kalau ingin mencari berdasarkan kejadian apa pun (transit, antar, terkirim).
-- Kalau hasil cocok bukan pada jam cetak, kartu menampilkan **TGL./JAM COCOK** + **STATUS SAAT COCOK** terpisah dari AWAL CETAK.
+- Pencarian tanggal/jam **selalu mencocokkan jam cetak resi**, bukan jam update terakhir. Jadi mengisi `2026-12-03` + `11:00-23:59` berarti mencari resi yang dicetak antara jam tersebut — walaupun sekarang paketnya sudah bergerak atau terkirim.
+- Kalau ada resi tanpa jejak cetak, dipakai checkpoint paling awal sebagai gantinya (ditandai sebagai AWAL CETAK).
 - **TUJUAN** = nama hub terakhir/terdekat (mis. `Cijaku Hub`), **ALAMAT TUJUAN** = kecamatan/kabupaten/provinsi hub tersebut.
-- **STATUS TERKINI** dan **UPDATE TERAKHIR** selalu data terakhir paket.
+- **STATUS TERKINI** dan **UPDATE TERAKHIR** adalah data terakhir paket (informasi tambahan, bukan dasar pencocokan).
 - Tombol **detail (n)** membuka seluruh riwayat checkpoint beserta hub + alamat tiap checkpoint.
 - SPX tidak mengirim nama/alamat penerima maupun pengirim, jadi kolom itu tidak ditampilkan. Nomor pesanan Shopee (`sls_tn`) ikut ditampilkan bila ada.
 
