@@ -7,10 +7,12 @@ import {
   deriveSpxDestination,
   formatSpxAddress,
   formatSpxAwb,
+  findSpxCreation,
   humanizeSpxStatus,
   isFreshSpxEntry,
   iterateSpxAwbSerials,
   matchSpxCheckpoint,
+  matchSpxCreation,
   parseSpxAwbList,
   parseSpxSerialRanges,
   spxAwbFromSerial,
@@ -73,6 +75,23 @@ test("detects fresh resi that has not been picked up yet", () => {
   assert.equal(isFreshSpxEntry({ records: [{ status_raw: "Out For Delivery" }] }), false);
   assert.equal(isFreshSpxEntry({ records: [] }), false);
   assert.equal(isFreshSpxEntry(null), false);
+});
+
+test("finds the resi creation checkpoint and matches its print time", () => {
+  const records = [
+    { status_raw: "Delivered", actual_time: "2026-11-25T03:15:00.000Z" },
+    { status_raw: "Out For Delivery", actual_time: "2026-11-25T01:00:00.000Z" },
+    { status_raw: "Manifested", actual_time: "2026-11-20T05:20:00.000Z" },
+    { status_raw: "SLSTN Created", actual_time: "2026-11-20T05:12:00.000Z" },
+  ];
+  const created = findSpxCreation(records);
+  assert.equal(created.dateTime.date, "2026-11-20");
+  assert.equal(created.dateTime.time, "12:12");
+  assert.equal(created.record.status_raw, "SLSTN Created");
+  assert.equal(matchSpxCreation(records, "2026-11-20", { start: 720, end: 780 }).record.status_raw, "SLSTN Created");
+  assert.equal(matchSpxCreation(records, "2026-11-20", { start: 600, end: 660 }), null);
+  assert.equal(matchSpxCreation(records, "2026-11-25"), null);
+  assert.equal(matchSpxCreation([], "2026-11-20"), null);
 });
 
 test("labels SPX statuses in Indonesian", () => {

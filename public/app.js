@@ -11,7 +11,7 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261203150257";
+import { getGuestUser } from "./guest.js?v=20261203151718";
 import {
   buildSpxResult,
   buildSpxScanJobs,
@@ -22,11 +22,12 @@ import {
   humanizeSpxStatus,
   isFreshSpxEntry,
   matchSpxCheckpoint,
+  matchSpxCreation,
   normalizeResi,
   parseSpxAwbList,
   parseSpxSerialRanges,
   SPX_PREFIXES,
-} from "./spx-data.js?v=20261203150257";
+} from "./spx-data.js?v=20261203151718";
 
 // ── Constants ──
 const PREFIX = "0046";
@@ -492,7 +493,7 @@ async function trackSpxSearch(
       try {
         const entry = await fetchSpxDetail(awb, cts.signal);
         checked++;
-        const hit = matchSpxCheckpoint(entry.records, targetDate, timeRange, 5);
+        const hit = matchSpxByMode(entry.records, targetDate, timeRange, 5);
         if (hit) {
           const areaText = [
             entry.destination?.name,
@@ -595,6 +596,17 @@ function onlyFreshResiEnabled() {
   return Boolean(document.getElementById("chkOnlyFresh")?.checked);
 }
 
+// Cocokkan berdasarkan jam cetak resi (SLSTN Created), bukan checkpoint apa pun.
+function creationOnlyEnabled() {
+  return Boolean(document.getElementById("chkMatchCreation")?.checked);
+}
+
+function matchSpxByMode(records, targetDate, timeRange, tolerance = 5) {
+  return creationOnlyEnabled()
+    ? matchSpxCreation(records, targetDate, timeRange, tolerance)
+    : matchSpxCheckpoint(records, targetDate, timeRange, tolerance);
+}
+
 async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
   const randomMode = options.random === true;
   const target = Math.max(0, Number(options.target) || 0);
@@ -639,6 +651,7 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
       matchOnly: "1",
     });
     if (timeParam) query.set("time", timeParam);
+    if (creationOnlyEnabled()) query.set("creationOnly", "1");
     const response = await fetch(`/api/spx-scan?${query}`, { signal: controller.signal });
     const payload = await response.json();
     if (!response.ok || !payload?.ok) {
@@ -700,7 +713,7 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
           }
           if (!entry) continue;
 
-          const hit = matchSpxCheckpoint(entry.records, targetDate, timeRange, 5);
+          const hit = matchSpxByMode(entry.records, targetDate, timeRange, 5);
           const areaText = [
             entry.destination?.name,
             entry.destination?.address,
@@ -1824,13 +1837,14 @@ function btnExportClick() {
   sb += '  <Worksheet ss:Name="AWB Export">\n';
   sb += '    <Table>\n';
   sb += '      <Row>\n';
-  for (const header of ["AWB", "Status", "Tujuan", "Alamat Tujuan", "Status Terkini", "Cocok Pada", "Update Terakhir", "No. Pesanan"])
+  for (const header of ["AWB", "Status", "Tujuan", "Alamat Tujuan", "Status Terkini", "Awal Cetak", "Cocok Pada", "Update Terakhir", "No. Pesanan"])
     sb += `        <Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml(header)}</Data></Cell>\n`;
   sb += '      </Row>\n';
   for (const r of results) {
     sb += '      <Row>\n';
+    const createdText = r.createdDate && r.createdDate !== "-" ? `${r.createdDate} ${r.createdTime}` : "";
     const matchText = r.matchDate ? `${r.matchDate} ${r.matchTime} ${r.matchStatus || ""}`.trim() : "";
-    for (const val of [r.awb, r.status, r.destination, r.destinationAddress, r.trackingNote, matchText, r.lastUpdate, r.orderId])
+    for (const val of [r.awb, r.status, r.destination, r.destinationAddress, r.trackingNote, createdText, matchText, r.lastUpdate, r.orderId])
       sb += `        <Cell><Data ss:Type="String">${escapeXml(val || "")}</Data></Cell>\n`;
     sb += '      </Row>\n';
   }
@@ -2127,6 +2141,12 @@ function createResultCard(item, hideAwb) {
     statusClass = "status-other";
   }
 
+  const createdText = item.createdDate && item.createdDate !== "-"
+    ? `${item.createdDate} ${item.createdTime}`
+    : "";
+  const matchText = item.matchDate ? `${item.matchDate} ${item.matchTime}` : "";
+  const showMatchRows = Boolean(matchText) && matchText !== createdText;
+
   let html = `
     <div class="result-card-header">
       <div class="result-card-awb-section">
@@ -2140,13 +2160,14 @@ function createResultCard(item, hideAwb) {
     </div>
     <div class="result-card-info-label">INFORMASI PENGIRIMAN</div>
     <div class="result-card-grid">
-      <div class="result-field-row"><span class="result-field-label">${item.matchDate ? "TGL. COCOK" : "TANGGAL"}</span><span class="result-field-value value-mono">${escapeXml(item.tanggal)}</span></div>
-      <div class="result-field-row"><span class="result-field-label">${item.matchDate ? "JAM COCOK" : "JAM"}</span><span class="result-field-value value-mono">${escapeXml(item.jam)}</span></div>
-      ${item.matchStatus ? `<div class="result-field-row"><span class="result-field-label">STATUS SAAT COCOK</span><span class="result-field-value">${escapeXml(item.matchStatus)}${item.matchNote ? ` — ${escapeXml(item.matchNote)}` : ""}</span></div>` : ""}
+      <div class="result-field-row"><span class="result-field-label">AWAL CETAK RESI</span><span class="result-field-value value-mono">${escapeXml(createdText || "-")}</span></div>
+      ${showMatchRows ? `<div class="result-field-row"><span class="result-field-label">TGL. COCOK</span><span class="result-field-value value-mono">${escapeXml(item.matchDate)}</span></div>
+      <div class="result-field-row"><span class="result-field-label">JAM COCOK</span><span class="result-field-value value-mono">${escapeXml(item.matchTime)}</span></div>
+      ${item.matchStatus ? `<div class="result-field-row"><span class="result-field-label">STATUS SAAT COCOK</span><span class="result-field-value">${escapeXml(item.matchStatus)}${item.matchNote ? ` — ${escapeXml(item.matchNote)}` : ""}</span></div>` : ""}` : ""}
       <div class="result-field-row"><span class="result-field-label">TUJUAN</span><span class="result-field-value">${escapeXml(item.destination || "-")}</span></div>
       <div class="result-field-row"><span class="result-field-label">ALAMAT TUJUAN</span><span class="result-field-value">${escapeXml(item.destinationAddress || "-")}</span></div>
       <div class="result-field-row"><span class="result-field-label">STATUS TERKINI</span><span class="result-field-value">${escapeXml(item.trackingNote || "-")}</span></div>
-      ${item.matchDate ? `<div class="result-field-row"><span class="result-field-label">UPDATE TERAKHIR</span><span class="result-field-value value-mono">${escapeXml(item.lastUpdate || "-")}</span></div>` : ""}
+      <div class="result-field-row"><span class="result-field-label">UPDATE TERAKHIR</span><span class="result-field-value value-mono">${escapeXml(item.lastUpdate || "-")}</span></div>
       ${item.orderId ? `<div class="result-field-row"><span class="result-field-label">NO. PESANAN</span><span class="result-field-value value-mono">${escapeXml(item.orderId)}</span></div>` : ""}
     </div>
     <hr class="result-card-divider">

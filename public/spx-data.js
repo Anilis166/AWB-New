@@ -84,6 +84,41 @@ export function humanizeSpxStatus(status) {
 // Status yang menandakan resi baru dibuat dan belum disentuh kurir.
 export const SPX_PRE_PICKUP_STATUSES = ["SLSTN Created", "Manifested"];
 
+// Titik "awal cetak": checkpoint paling awal (SLSTN Created / Manifested).
+// Dipakai untuk mencocokkan jam cetak resi sesuai kolom TANGGAL/JAM.
+export function findSpxCreation(records) {
+  const list = Array.isArray(records) ? records : [];
+  if (list.length === 0) return null;
+  let best = null;
+  for (const record of list) {
+    const raw = String(record.status_raw || record.status || record.tracking_name || "").trim();
+    if (!SPX_PRE_PICKUP_STATUSES.includes(raw)) continue;
+    const dateTime = formatSpxDateTime(record.actual_time ?? record.timestamp);
+    if (!dateTime) continue;
+    if (!best || `${dateTime.date} ${dateTime.time}` < `${best.dateTime.date} ${best.dateTime.time}`) {
+      best = { record, dateTime };
+    }
+  }
+  if (best) return best;
+  const oldest = list[list.length - 1];
+  const dateTime = formatSpxDateTime(oldest.actual_time ?? oldest.timestamp);
+  return dateTime ? { record: oldest, dateTime } : null;
+}
+
+export function matchSpxCreation(records, targetDate, timeRange = null, toleranceMinutes = 0) {
+  const created = findSpxCreation(records);
+  if (!created) return null;
+  const { date, time } = created.dateTime;
+  if (!date.startsWith(targetDate)) return null;
+  if (timeRange) {
+    const [hour, minute] = time.split(":").map(Number);
+    const minutes = hour * 60 + minute;
+    if (minutes + toleranceMinutes < timeRange.start) return null;
+    if (minutes - toleranceMinutes > timeRange.end) return null;
+  }
+  return created;
+}
+
 // Resi "fresh": seluruh checkpoint masih sebatas pembuatan/manifest,
 // belum ada pickup/dropoff/sortir/linehaul.
 export function isFreshSpxEntry(entry) {
@@ -167,6 +202,7 @@ export function buildSpxResult(awb, tracking) {
   const latestDate = entry?.latest_checkpoint_date ?? "";
   const latestDateTime = formatSpxDateTime(latestDate);
   const destination = entry?.destination || { name: "", address: "", area: "", raw: "" };
+  const created = findSpxCreation(entry?.records);
 
   return {
     awb: entry?.waybill_id ?? awb,
@@ -174,6 +210,9 @@ export function buildSpxResult(awb, tracking) {
     statusRaw: entry?.latest_status || "",
     receiver: "-",
     trackingNote: entry?.latest_note || "-",
+    createdDate: created?.dateTime.date ?? "-",
+    createdTime: created?.dateTime.time ?? "-",
+    createdStatus: created?.record?.status ?? "",
     destination: destination.name || "-",
     destinationAddress: destination.address || "-",
     destinationArea: destination.area || "",
