@@ -2,6 +2,10 @@
   "version": 2,
   "buildCommand": "npm run build",
   "outputDirectory": "public",
+  "functions": {
+    "api/spx-scan.js": { "maxDuration": 60 },
+    "api/spx-track.js": { "maxDuration": 30 }
+  },
   "headers": [
     {
       "source": "/(.*)",

@@ -1,7 +1,17 @@
-import { createHash } from "node:crypto";
+// /api/spx-track.js — Vercel Serverless Function
+// Detail tracking SPX (tanpa signature): endpoint publik halaman /m/tracking-detail.
+//   GET https://spx.co.id/shipment/order/open/order/get_order_info?spx_tn=<AWB>&language_code=id
+// Endpoint ini mengembalikan riwayat checkpoint berbahasa Indonesia beserta
+// current_location/next_location (nama hub + full_address), jadi alamat tujuan
+// dan detail status bisa ditampilkan — bukan cuma status ringkas.
+//
+// GET /api/spx-track?awb=SPXID06521264244B
+//   → { ok: true, result: { awb, latest_status, latest_note, destination, records } }
+
+import { deriveSpxDestination, formatSpxAddress, humanizeSpxStatus } from "../public/spx-data.js";
 
 const SPX_BASE = "https://spx.co.id";
-const SPX_SALT = "MGViZmZmZTYzZDJhNDgxY2Y1N2ZlN2Q1ZWJkYzlmZDY=";
+const ORDER_INFO_URL = `${SPX_BASE}/shipment/order/open/order/get_order_info`;
 
 function corsHeaders() {
   return {
@@ -11,20 +21,34 @@ function corsHeaders() {
   };
 }
 
-function locationName(location) {
-  if (!location) return "";
-  if (typeof location === "string") return location;
-  return location.location_name || location.name || "";
+function epochToIso(value) {
+  if (value === undefined || value === null || value === "") return "";
+  const numeric = Number(value);
+  if (!Number.isFinite(numeric)) return String(value);
+  return new Date(numeric * 1000).toISOString();
 }
 
-function checkpointTime(record) {
-  if (record.timestamp) return new Date(Number(record.timestamp) * 1000).toISOString();
-  if (typeof record.actual_time === "number") return new Date(record.actual_time * 1000).toISOString();
-  return String(record.actual_time || "");
-}
-
-function checkpointLocation(record) {
-  return locationName(record.current_location) || locationName(record.next_location);
+function mapRecords(records) {
+  const translate = (text) => {
+    const raw = String(text || "");
+    if (/^SLSTN has been created/i.test(raw)) {
+      return "Nomor resi pengiriman telah dibuat, menunggu paket diserahkan ke jasa kirim.";
+    }
+    return raw;
+  };
+  return [...records]
+    .sort((a, b) => Number(b.actual_time || 0) - Number(a.actual_time || 0))
+    .map((record) => ({
+      actual_time: epochToIso(record.actual_time ?? record.timestamp),
+      status: humanizeSpxStatus(record.tracking_name || record.status),
+      status_raw: String(record.tracking_name || record.status || ""),
+      description: translate(record.description || record.message || ""),
+      milestone: String(record.milestone_name || ""),
+      location_name: String(record.current_location?.location_name || ""),
+      location_address: formatSpxAddress(record.current_location?.full_address || ""),
+      next_name: String(record.next_location?.location_name || ""),
+      next_address: formatSpxAddress(record.next_location?.full_address || ""),
+    }));
 }
 
 export default async function handler(req, res) {
@@ -32,15 +56,12 @@ export default async function handler(req, res) {
     Object.entries(corsHeaders()).forEach(([key, value]) => res.setHeader(key, value));
     return res.status(204).end();
   }
-
   Object.entries(corsHeaders()).forEach(([key, value]) => res.setHeader(key, value));
-  const awb = String(req.query?.awb || "").trim();
+
+  const awb = String(req.query?.awb || "").trim().toUpperCase();
   if (!awb) return res.status(400).json({ ok: false, error: "Missing AWB" });
 
-  const timestamp = Math.floor(Date.now() / 1000);
-  const signature = createHash("sha256").update(`${awb}${timestamp}${SPX_SALT}`).digest("hex");
-  const trackingNumber = `${awb}|${timestamp}${signature}`;
-  const url = `${SPX_BASE}/api/v2/fleet_order/tracking/search?sls_tracking_number=${encodeURIComponent(trackingNumber)}`;
+  const url = `${ORDER_INFO_URL}?spx_tn=${encodeURIComponent(awb)}&language_code=id`;
 
   try {
     const response = await fetch(url, {
@@ -48,45 +69,50 @@ export default async function handler(req, res) {
         accept: "application/json, text/plain, */*",
         "accept-language": "id-ID,id;q=0.9",
         referer: `${SPX_BASE}/m/tracking-detail/${encodeURIComponent(awb)}`,
-        source: "mobile",
-        "user-agent": "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
-        "x-language": "id",
+        "user-agent":
+          "Mozilla/5.0 (Linux; Android 10; K) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Mobile Safari/537.36",
       },
       signal: AbortSignal.timeout(15000),
     });
-    const payload = await response.json();
-    const data = payload?.data;
-    const records = Array.isArray(data?.tracking_list)
-      ? data.tracking_list
-      : Array.isArray(data?.sls_tracking_info?.records)
-        ? data.sls_tracking_info.records
-        : Array.isArray(data?.records)
-          ? data.records
-          : [];
-    const lastRecord = records[0] || {};
-    if (!response.ok || payload?.retcode !== 0 || records.length === 0) {
-      return res.status(response.ok ? 404 : response.status).json({
-        ok: false,
-        error: "SPX tracking number not found",
-      });
+
+    let payload = null;
+    try {
+      payload = await response.json();
+    } catch {
+      return res.status(502).json({ ok: false, error: "SPX API invalid response" });
     }
 
-    const result = {
-      resi: awb,
-      waybill_id: awb,
-      latest_status: lastRecord.status || lastRecord.tracking_name || lastRecord.description || data?.current_status || "Dalam proses",
-      latest_checkpoint_date: checkpointTime(lastRecord) || data?.latest_checkpoint_date || "",
-      latest_note: lastRecord.message || lastRecord.description || "",
-      location: checkpointLocation(lastRecord),
-      records: records.map((record) => ({
-        actual_time: checkpointTime(record),
-        status: String(record.status || record.tracking_name || ""),
-        description: String(record.description || record.message || ""),
-        location: checkpointLocation(record),
-      })),
-    };
+    if (!response.ok) {
+      return res.status(502).json({ ok: false, error: `SPX API HTTP ${response.status}` });
+    }
 
-    return res.status(200).json({ ok: true, result });
+    const info = payload?.data?.sls_tracking_info || {};
+    const rawRecords = Array.isArray(info.records) ? info.records : [];
+
+    // retcode 0 = ditemukan, 2 = nomor tidak dikenal.
+    if (payload?.retcode !== 0 || rawRecords.length === 0) {
+      return res.status(404).json({ ok: false, error: "Nomor resi SPX tidak ditemukan" });
+    }
+
+    const records = mapRecords(rawRecords);
+    const destination = deriveSpxDestination(rawRecords);
+    const latest = records[0];
+
+    return res.status(200).json({
+      ok: true,
+      result: {
+        resi: awb,
+        waybill_id: awb,
+        sls_tn: String(info.sls_tn || ""),
+        latest_status: latest.status,
+        latest_status_raw: latest.status_raw,
+        latest_checkpoint_date: latest.actual_time,
+        latest_note: latest.description,
+        destination,
+        location: destination.area,
+        records,
+      },
+    });
   } catch (error) {
     return res.status(502).json({ ok: false, error: "SPX API unavailable" });
   }

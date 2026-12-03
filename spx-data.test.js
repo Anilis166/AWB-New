@@ -2,8 +2,17 @@ import test from "node:test";
 import assert from "node:assert/strict";
 import {
   buildSpxResult,
+  buildSpxScanJobs,
+  countSpxSerials,
+  deriveSpxDestination,
+  formatSpxAddress,
   formatSpxAwb,
+  humanizeSpxStatus,
+  iterateSpxAwbSerials,
+  matchSpxCheckpoint,
   parseSpxAwbList,
+  parseSpxSerialRanges,
+  spxAwbFromSerial,
 } from "./public/spx-data.js";
 
 test("parses known SPX AWBs from pasted lines and deduplicates them", () => {
@@ -23,17 +32,20 @@ test("formats a numeric SPX suffix and preserves a complete SPX AWB", () => {
 });
 
 test("maps live SPX tracking into the shared result-card format", () => {
+  const address = "Kec. Cikarang Barat, Kabupaten Bekasi, Jawa Barat";
   const tracking = new Map([["SPXID001B", {
     waybill_id: "SPXID001B",
+    sls_tn: "ID123456789",
     latest_status: "Dalam perjalanan",
     latest_checkpoint_date: "2026-11-21T03:30:00.000Z",
     latest_note: "Paket diproses",
-    location: "Jakarta Hub",
+    destination: { name: "Cikarang DC", address, area: `Cikarang DC, ${address}`, raw: "" },
     records: [{
       actual_time: "2026-11-21T03:30:00.000Z",
       status: "Dalam perjalanan",
       description: "Paket diproses",
-      current_location: { location_name: "Jakarta Hub" },
+      location_name: "Cikarang DC",
+      location_address: address,
     }],
   }]]);
   const result = buildSpxResult("spxid001b", tracking);
@@ -43,14 +55,133 @@ test("maps live SPX tracking into the shared result-card format", () => {
   assert.equal(result.lastUpdate, "2026-11-21 10:30");
   assert.equal(result.receiver, "-");
   assert.equal(result.trackingNote, "Paket diproses");
-  assert.equal(result.destination, "Jakarta Hub");
-  assert.equal(result.receiverAddress, "-");
+  assert.equal(result.destination, "Cikarang DC");
+  assert.equal(result.destinationAddress, address);
+  assert.equal(result.orderId, "ID123456789");
+  assert.equal(result.receiverAddress, address);
   assert.equal(result.history.length, 1);
   assert.equal(result.history[0].date, "2026-11-21 10:30");
   assert.equal(result.history[0].description, "Paket diproses");
-  assert.equal(result.history[0].location, "Jakarta Hub");
+  assert.equal(result.history[0].location, `Cikarang DC — ${address}`);
+});
+
+test("labels SPX statuses in Indonesian", () => {
+  assert.equal(humanizeSpxStatus("Delivered"), "Terkirim");
+  assert.equal(humanizeSpxStatus("Out For Delivery"), "Sedang Diantar");
+  assert.equal(humanizeSpxStatus("Status Tak Dikenal"), "Status Tak Dikenal");
+  assert.equal(humanizeSpxStatus(""), "Belum ada status");
+});
+
+test("formats the raw SPX hub address", () => {
+  assert.equal(
+    formatSpxAddress("ID BANTEN KAB. LEBAK CIJAKU  73V3+2H7, Kec. Cijaku, Kabupaten Lebak, Banten"),
+    "Kec. Cijaku, Kabupaten Lebak, Banten",
+  );
+  assert.equal(
+    formatSpxAddress("ID JAWA BARAT KAB. BOGOR BABAKAN MADANG Gudang bastian (PT. FARMA SEVAKA NUSANTARA), Gudang Bastian, Citaringgul, Kec. Babakan Madang, Kabupaten Bogor, Jawa Barat 16810"),
+    "Citaringgul, Kec. Babakan Madang, Kabupaten Bogor, Jawa Barat 16810",
+  );
+  assert.equal(
+    formatSpxAddress("ID KEPULAUAN RIAU KAB. KARIMUN MERAL BARAT Darussalam, Meral Bar., Kabupaten Karimun, Kepulauan Riau"),
+    "Meral Bar., Kabupaten Karimun, Kepulauan Riau",
+  );
+  assert.equal(
+    formatSpxAddress("ID JAWA TIMUR KAB. TULUNGAGUNG KAUMAN Jl. Propinsi RT.001 RW. 002, Desa Balerejo, Kecamatan Kauman, Kabupaten Tulungagung, Provinsi Jawa Timur."),
+    "Desa Balerejo, Kecamatan Kauman, Kabupaten Tulungagung, Provinsi Jawa Timur.",
+  );
+  assert.equal(formatSpxAddress(""), "");
+});
+
+test("derives destination from delivered or in-transit records", () => {
+  const banten = "ID BANTEN KAB. LEBAK CIJAKU  73V3+2H7, Kec. Cijaku, Kabupaten Lebak, Banten";
+  const delivered = deriveSpxDestination([{
+    tracking_name: "Delivered",
+    current_location: { location_name: "Cijaku Hub", full_address: banten },
+    next_location: {},
+  }]);
+  assert.equal(delivered.name, "Cijaku Hub");
+  assert.equal(delivered.address, "Kec. Cijaku, Kabupaten Lebak, Banten");
+
+  const transit = deriveSpxDestination([{
+    tracking_name: "Domestic Line Haul Transportation",
+    current_location: {
+      location_name: "Sunter DC",
+      full_address: "ID DKI JAKARTA KOTA JAKARTA UTARA TANJUNG PRIOK  Kawasan Pergudangan, Jakarta Utara 14340",
+    },
+    next_location: { location_name: "Cijaku Hub", full_address: banten },
+  }]);
+  assert.equal(transit.name, "Cijaku Hub");
+  assert.equal(transit.address, "Kec. Cijaku, Kabupaten Lebak, Banten");
+
+  assert.deepEqual(deriveSpxDestination([]), { name: "", address: "", area: "", raw: "" });
 });
 
 test("returns a not-found result when the live API has no matching AWB", () => {
   assert.equal(buildSpxResult("SPXID404B", new Map()).status, "Tidak ditemukan");
+});
+
+test("builds SPX AWBs from a 6-digit prefix and zero-padded serial", () => {
+  assert.equal(spxAwbFromSerial("065212", 64244), "SPXID06521264244B");
+  assert.equal(spxAwbFromSerial("065212", 7), "SPXID06521200007B");
+});
+
+test("parses serial range lines, including bare prefixes and comments", () => {
+  assert.deepEqual(parseSpxSerialRanges("065212:64000-66000"), [
+    { prefix: "065212", from: 64000, to: 66000 },
+  ]);
+  assert.deepEqual(parseSpxSerialRanges("063564 13000-13010"), [
+    { prefix: "063564", from: 13000, to: 13010 },
+  ]);
+  assert.deepEqual(parseSpxSerialRanges("# catatan\n065212\n\n066178:100"), [
+    { prefix: "065212", from: 0, to: 99999 },
+    { prefix: "066178", from: 100, to: 100 },
+  ]);
+  assert.equal(countSpxSerials(parseSpxSerialRanges("065212:1-10\n066178:1-5")), 15);
+});
+
+test("rejects unknown prefixes and inverted ranges", () => {
+  assert.throws(() => parseSpxSerialRanges("999999:1-10"), /belum dikenal/);
+  assert.throws(() => parseSpxSerialRanges("065212:900-100"), /terbalik/);
+  assert.throws(() => parseSpxSerialRanges("bukan-angka"), /tidak valid/);
+});
+
+test("iterates every AWB in a range exactly once, in order", () => {
+  const awbs = [...iterateSpxAwbSerials(parseSpxSerialRanges("065212:100-102"))];
+  assert.deepEqual(awbs, ["SPXID06521200100B", "SPXID06521200101B", "SPXID06521200102B"]);
+});
+
+test("builds scan jobs that cover every serial once, in order or shuffled", () => {
+  const ranges = parseSpxSerialRanges("065212:100-249");
+  const jobs = buildSpxScanJobs(ranges, 50);
+  assert.deepEqual(jobs, [
+    { prefix: "065212", from: 100, to: 149 },
+    { prefix: "065212", from: 150, to: 199 },
+    { prefix: "065212", from: 200, to: 249 },
+  ]);
+  const serials = jobs.flatMap((job) => Array.from({ length: job.to - job.from + 1 }, (_, i) => job.from + i));
+  assert.equal(new Set(serials).size, 150);
+
+  // Acak hanya mengubah urutan, bukan isi/coverage.
+  const values = [0.9, 0.1, 0.7, 0.3, 0.5, 0.2, 0.8];
+  let cursor = 0;
+  const shuffled = buildSpxScanJobs(ranges, 50, true, () => values[cursor++ % values.length]);
+  assert.deepEqual(shuffled.map((job) => job.from).sort((a, b) => a - b), [100, 150, 200]);
+  assert.deepEqual(new Set(shuffled.map((job) => `${job.prefix}:${job.from}-${job.to}`)).size, 3);
+});
+
+test("matches the earliest checkpoint inside the requested WIB date and time", () => {
+  // API mengembalikan terbaru → terlama.
+  const records = [
+    { timestamp: 1795576500, status: "Delivered", message: "diterima" }, // 2026-11-25 10:15 WIB
+    { timestamp: 1795155420, status: "Created", message: "resi dibuat" }, // 2026-11-20 13:17 WIB
+    { timestamp: 1795109820, status: "Created", message: "resi dibuat" }, // 2026-11-20 00:37 WIB
+  ];
+  const hit = matchSpxCheckpoint(records, "2026-11-20", { start: 720, end: 900 });
+  assert.equal(hit.dateTime.date, "2026-11-20");
+  assert.equal(hit.dateTime.time, "13:17");
+  assert.equal(hit.record.status, "Created");
+  assert.equal(matchSpxCheckpoint(records, "2026-11-20", { start: 0, end: 60 }).dateTime.time, "00:37");
+  assert.equal(matchSpxCheckpoint(records, "2026-11-20", { start: 1000, end: 1100 }), null);
+  assert.equal(matchSpxCheckpoint(records, "2026-11", null).dateTime.date, "2026-11-20");
+  assert.equal(matchSpxCheckpoint([], "2026-11-20"), null);
 });

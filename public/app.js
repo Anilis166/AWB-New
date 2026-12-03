@@ -11,18 +11,26 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261127072332";
+import { getGuestUser } from "./guest.js?v=20261203134839";
 import {
   buildSpxResult,
+  buildSpxScanJobs,
+  countSpxSerials,
+  deriveSpxDestination,
+  formatSpxAddress,
   formatSpxAwb,
+  humanizeSpxStatus,
+  matchSpxCheckpoint,
   normalizeResi,
   parseSpxAwbList,
-} from "./spx-data.js?v=20261127072332";
+  parseSpxSerialRanges,
+  SPX_PREFIXES,
+} from "./spx-data.js?v=20261203134839";
 
 // ── Constants ──
 const PREFIX = "0046";
 const FIXED_FIELD = "0000";
-let COURIER = "sicepat";
+let COURIER = "spx";
 const MAX_CONCURRENT = 32;  // match desktop tool (32 threads)
 const SAVE_EVERY = 100;
 
@@ -230,6 +238,7 @@ async function initApp() {
   // Wire up UI
   document.getElementById("btnTrack").onclick = btnTrackClick;
   document.getElementById("btnTrackSearch").onclick = btnTrackSearchClick;
+  document.getElementById("btnSpxRandom").onclick = btnSpxRandomClick;
   document.getElementById("btnPause").onclick = btnPauseClick;
   document.getElementById("btnReset").onclick = btnResetClick;
   document.getElementById("btnStop").onclick = btnStopClick;
@@ -238,14 +247,10 @@ async function initApp() {
   document.getElementById("btnSettings").onclick = openSettings;
   document.getElementById("btnSettingsSave").onclick = saveSettingsClick;
   document.getElementById("btnSettingsCancel").onclick = closeSettings;
-  document.getElementById("btnExportModel").onclick = btnExportModelClick;
+  const btnExportModel = document.getElementById("btnExportModel");
+  if (btnExportModel) btnExportModel.onclick = btnExportModelClick;
   document.getElementById("chkHideAwbColumn").onchange = chkHideAwbChange;
   document.getElementById("chkSortByTime").onchange = chkSortByTimeChange;
-  document.getElementById("chkNewPrintOnly").onchange = chkNewPrintOnlyChange;
-  document.getElementById("chkRealtimeAggr").onchange = chkRealtimeAggrChange;
-  document.querySelectorAll(".carrier-option").forEach((button) => {
-    button.addEventListener("click", () => setCarrierMode(button.dataset.carrier));
-  });
   // Theme selector buttons
   document.querySelectorAll("#themeSelector .seg-btn").forEach(btn => {
     btn.addEventListener("click", () => {
@@ -326,8 +331,6 @@ async function initApp() {
   // Restore UI preferences
   document.getElementById("chkHideAwbColumn").checked = settings.hideAwbColumn;
   document.getElementById("chkSortByTime").checked = settings.sortByTime;
-  document.getElementById("chkNewPrintOnly").checked = settings.newPrintOnly;
-  document.getElementById("chkRealtimeAggr").checked = settings.realtimeAggr;
 
   // Log: flush via requestAnimationFrame (no batching delay)
   logRafId = requestAnimationFrame(flushLogQueue);
@@ -374,58 +377,68 @@ async function trackMidForRetry(awb, courier = COURIER) {
   }
 }
 
-function setCarrierMode(courier) {
-  if (courier !== "sicepat" && courier !== "spx") return;
-  if (cts && !cts.cancelled) {
-    log("Hentikan proses aktif sebelum mengganti kurir.", "warning");
-    return;
-  }
-
-  COURIER = courier;
-  const isSpx = courier === "spx";
-  document.querySelectorAll(".carrier-option").forEach((button) => {
-    button.classList.toggle("active", button.dataset.carrier === courier);
+// ── Ambil detail satu resi SPX (riwayat + alamat hub tujuan) ──
+async function fetchSpxDetail(awb, signal = null) {
+  const response = await fetch(`/api/spx-track?awb=${encodeURIComponent(awb)}`, {
+    signal: signal || AbortSignal.timeout(20000),
   });
-  document.getElementById("specificSearchGroup").classList.remove("hidden");
-  document.getElementById("btnTrackSearch").classList.remove("hidden");
-  document.getElementById("appTitle").textContent = isSpx ? "AWB Tracker · SPX" : "SiCepat Jinxpro";
-  document.getElementById("txtTanggal").placeholder = "2026-07-11";
-  document.getElementById("txtAwb").placeholder = "Tempel satu atau beberapa nomor resi, satu per baris";
-  log(`Kurir aktif: ${isSpx ? "SPX (tracking live dengan filter tanggal/jam)" : "SiCepat"}.`, "system");
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch {
+    // biarkan jatuh ke error di bawah
+  }
+  if (!response.ok || !payload?.ok) {
+    const error = new Error(payload?.error || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return payload.result;
 }
 
 async function trackSpxBatch(awbList) {
   const button = document.getElementById("btnTrack");
   button.disabled = true;
+  cts = { cancelled: false };
   results = [];
   startTime = Date.now();
-  log(`Melacak ${awbList.length} resi melalui SPX...`, "system");
+  renderResultsNow();
+  log(`Melacak ${awbList.length} resi SPX...`, "system");
 
+  let done = 0;
   for (const awb of awbList) {
-    let liveEntry = null;
+    if (cts.cancelled) break;
     const formattedAwb = formatSpxAwb(awb);
     try {
-      const response = await fetch(`/api/spx-track?awb=${encodeURIComponent(formattedAwb)}`, {
-        signal: AbortSignal.timeout(15000),
-      });
-      const payload = await response.json();
-      if (response.ok && payload?.ok) liveEntry = payload.result;
+      const entry = await fetchSpxDetail(formattedAwb);
+      const result = buildSpxResult(formattedAwb, new Map([[normalizeResi(formattedAwb), entry]]));
+      results.push(result);
+      done++;
+      renderResults();
+      log(`✓ [${done}/${awbList.length}] ${formattedAwb} — ${result.status} — ${result.destination}`, "success");
     } catch (error) {
-      log(`SPX live tidak tersedia untuk ${formattedAwb}: ${error.message}`, "warning");
+      const notFound = error.status === 404;
+      results.push({
+        awb: formattedAwb,
+        status: notFound ? "Tidak ditemukan" : `Gagal: ${error.message}`,
+        receiver: "-",
+        trackingNote: notFound ? "Nomor resi tidak terdaftar di SPX." : error.message,
+        destination: "-",
+        destinationAddress: "-",
+        lastUpdate: "-",
+        jam: "-",
+        tanggal: "-",
+        courier: "SPX",
+        history: [],
+      });
+      renderResults();
+      log(`✗ ${formattedAwb} — ${notFound ? "tidak ditemukan" : error.message}`, notFound ? "warning" : "error");
     }
-
-    const tracking = liveEntry
-      ? new Map([[normalizeResi(formattedAwb), liveEntry]])
-      : new Map();
-    results.push(buildSpxResult(formattedAwb, new Map(), tracking));
-    const result = results[results.length - 1];
-    if (result.status !== "Tidak ditemukan" && result.status !== "Belum ada status") {
-      log(`✓ ${formattedAwb} — ${result.status}`, "success");
-    }
+    updateStats(new Date(Date.now() - startTime), done);
   }
 
   renderResultsNow();
-  updateStats(new Date(Date.now() - startTime), awbList.length);
+  cts = null;
   button.disabled = false;
   log(`Pelacakan SPX selesai: ${results.length} resi.`, "success");
 }
@@ -469,61 +482,35 @@ async function trackSpxSearch(
       if (index >= awbs.length) return;
       const awb = formatSpxAwb(awbs[index]);
       try {
-        const response = await fetch(`/api/spx-track?awb=${encodeURIComponent(awb)}`, {
-          signal: cts.signal,
-        });
-        const payload = await response.json();
+        const entry = await fetchSpxDetail(awb, cts.signal);
         checked++;
-        const entry = response.ok && payload?.ok ? payload.result : null;
-        if (entry) {
-          const records = entry.records?.length
-            ? entry.records
-            : entry.latest_checkpoint_date
-              ? [{
-                  actual_time: entry.latest_checkpoint_date,
-                  status: entry.latest_status,
-                  message: entry.latest_note,
-                }]
-              : [];
-          const matchedEvent = records.find((record) => {
-            const timestamp = record.actual_time
-              ? parseSpxDate(record.actual_time)
-              : new Date(Number(record.timestamp) * 1000);
-            if (Number.isNaN(timestamp.getTime())) return false;
-            const eventDateTime = formatSpxDateTime(timestamp);
-            const eventDate = eventDateTime.date;
-            const [eventHour, eventMinute] = eventDateTime.time.split(":").map(Number);
-            const eventMinutes = eventHour * 60 + eventMinute;
-            const dateMatches = eventDate.startsWith(targetDate);
-            const timeMatches = !timeRange || (eventMinutes >= timeRange.start && eventMinutes <= timeRange.end);
-            const eventText = record.message || record.description || "";
-            const cityMatches = !kota || matchDestination(eventText, kota);
-            return dateMatches && timeMatches && cityMatches;
-          });
-
-          if (matchedEvent) {
-            const tracking = new Map([[normalizeResi(awb), entry]]);
-            const result = buildSpxResult(awb, new Map(), tracking);
-            const matchedDate = parseSpxDate(matchedEvent.actual_time || Number(matchedEvent.timestamp) * 1000);
-            const matchedDateTime = formatSpxDateTime(matchedDate);
-            result.tanggal = matchedDateTime.date;
-            result.jam = matchedDateTime.time;
-            result.lastUpdate = `${result.tanggal} ${result.jam}`;
-            result.status = matchedEvent.status || result.status;
-            result.trackingNote = matchedEvent.message || matchedEvent.description || result.trackingNote;
+        const hit = matchSpxCheckpoint(entry.records, targetDate, timeRange, 5);
+        if (hit) {
+          const areaText = [
+            entry.destination?.name,
+            entry.destination?.address,
+            hit.record?.location_name,
+            hit.record?.location_address,
+            hit.record?.description,
+          ].filter(Boolean).join(" ");
+          if (!kota || matchDestination(areaText, kota)) {
+            const result = buildSpxResult(awb, new Map([[normalizeResi(awb), entry]]));
+            result.tanggal = hit.dateTime.date;
+            result.jam = hit.dateTime.time;
+            result.lastUpdate = `${hit.dateTime.date} ${hit.dateTime.time}`;
+            result.status = hit.record.status || result.status;
+            result.trackingNote = hit.record.description || result.trackingNote;
             results.push(result);
             renderResults();
-            log(`✓ ${awb} — ${result.tanggal} ${result.jam} — ${result.status}`, "success");
+            log(`✓ ${awb} — ${result.tanggal} ${result.jam} — ${result.status} — ${result.destination}`, "success");
           }
-        }
-        if (!response.ok && response.status !== 404) {
-          errors++;
-          if (errors <= 5) log(`Gagal cek ${awb}: ${payload?.error || `HTTP ${response.status}`}`, "warning");
         }
       } catch (error) {
         if (cts.cancelled) return;
-        errors++;
-        if (errors <= 5) log(`Gagal cek ${awb}: ${error.message}`, "warning");
+        if (error.status !== 404) {
+          errors++;
+          if (errors <= 5) log(`Gagal cek ${awb}: ${error.message}`, "warning");
+        }
       }
 
       if (checked > 0 && checked % 25 === 0) {
@@ -545,6 +532,228 @@ async function trackSpxSearch(
     setButtonsDisabled(false);
     document.getElementById("btnStop").classList.add("hidden");
   }
+}
+
+// ═══════════════════════════════════════════════════════
+// SCAN SPX: brute-force rentang nomor (prefix + serial 5 digit)
+// Meniru AWB Tool (SPX) By RB — tidak ada endpoint daftar AWB, jadi
+// nomor dipindai satu per satu lalu checkpoint-nya dicocokkan.
+// ═══════════════════════════════════════════════════════
+const SPX_SCAN_CHUNK = 500;
+// Mode acak: chunk kecil supaya hasil pertama cepat keluar.
+const SPX_SCAN_RANDOM_CHUNK = 60;
+// Satu chunk pada satu waktu: SPX membalas "Too many requests" kalau
+// dipanggil serentak, dan nomor valid bisa terlewat. Lebih lambat tapi benar.
+const SPX_SCAN_PARALLEL = 1;
+
+function spxScanRangesFromInput() {
+  const raw = document.getElementById("txtSpxRange").value.trim();
+  if (raw) return parseSpxSerialRanges(raw);
+
+  // Belum diisi: turunkan prefix dari resi yang ditempel di NOMOR RESI.
+  const awbs = parseSpxAwbList(document.getElementById("txtAwb").value);
+  const prefixes = [...new Set(awbs.map((awb) => normalizeResi(awb).replace(/^SPXID/, "").slice(0, 6))
+    .filter((prefix) => /^\d{6}$/.test(prefix)))];
+  if (prefixes.length === 0) return null;
+
+  const known = prefixes.filter((prefix) => SPX_PREFIXES.includes(prefix));
+  const unknown = prefixes.filter((prefix) => !SPX_PREFIXES.includes(prefix));
+  if (unknown.length > 0) {
+    log(`Prefix tidak dikenal diabaikan: ${unknown.join(", ")}. Prefix valid: ${SPX_PREFIXES.join(", ")}.`, "warning");
+  }
+  return known.map((prefix) => ({ prefix, from: 0, to: 99999 }));
+}
+
+async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
+  const randomMode = options.random === true;
+  const target = Math.max(0, Number(options.target) || 0);
+  setButtonsDisabled(true);
+  document.getElementById("btnStop").classList.remove("hidden");
+  document.getElementById("btnPause").classList.add("hidden");
+  const controller = new AbortController();
+  cts = {
+    cancelled: false,
+    signal: controller.signal,
+    abort() {
+      this.cancelled = true;
+      controller.abort();
+    },
+  };
+
+  results = [];
+  startTime = Date.now();
+  renderResultsNow();
+  const total = countSpxSerials(ranges);
+  log("=== SCAN SPX: RENTANG NOMOR + TANGGAL/JAM ===", "system");
+  log(`Mode=${randomMode ? "ACAK" : "URUT"}${target ? ` | Target hasil=${target}` : ""} | Target=${targetDate} | Jam=${timeRange ? `${Math.floor(timeRange.start / 60)}:${String(timeRange.start % 60).padStart(2, "0")}-${Math.floor(timeRange.end / 60)}:${String(timeRange.end % 60).padStart(2, "0")}` : "semua"} | Nomor=${total.toLocaleString("id-ID")}${kota ? ` | Kota=${kota}` : ""}`, "info");
+  log(`Rentang: ${ranges.map((r) => `${r.prefix}:${r.from}-${r.to}`).join(", ")}`, "system");
+
+  const timeParam = timeRange
+    ? `${Math.floor(timeRange.start / 60)}:${String(timeRange.start % 60).padStart(2, "0")}-${Math.floor(timeRange.end / 60)}:${String(timeRange.end % 60).padStart(2, "0")}`
+    : "";
+
+  let scanned = 0;
+  let found = 0;
+  let failed = 0;
+  const seen = new Set();
+
+  const runChunk = async (prefix, from, to) => {
+    const query = new URLSearchParams({
+      prefix,
+      from: String(from),
+      to: String(to),
+      date: targetDate,
+      matchOnly: "1",
+    });
+    if (timeParam) query.set("time", timeParam);
+    const response = await fetch(`/api/spx-scan?${query}`, { signal: controller.signal });
+    const payload = await response.json();
+    if (!response.ok || !payload?.ok) {
+      throw new Error(payload?.error || `HTTP ${response.status}`);
+    }
+    return payload;
+  };
+
+  // Antrian chunk. Mode acak: chunk kecil + urutan diacak supaya hasil
+  // pertama cepat keluar walau rentangnya besar.
+  const queue = buildSpxScanJobs(
+    ranges,
+    randomMode ? SPX_SCAN_RANDOM_CHUNK : SPX_SCAN_CHUNK,
+    randomMode,
+  );
+  let queueIndex = 0;
+  let reachedTarget = false;
+
+  const worker = async () => {
+    while (!cts.cancelled && !reachedTarget && queueIndex < queue.length) {
+      const job = queue[queueIndex++];
+      try {
+        const payload = await runChunk(job.prefix, job.from, job.to);
+        scanned += payload.scanned || 0;
+        found += payload.found || 0;
+        failed += payload.failed || 0;
+
+        // Server kehabisan waktu → sisanya dijadwalkan ulang.
+        if (payload.truncated && Number.isInteger(payload.nextFrom) && payload.nextFrom <= job.to) {
+          queue.push({
+            prefix: job.prefix,
+            from: payload.nextFrom,
+            to: job.to,
+          });
+        }
+
+        for (const match of payload.matches || []) {
+          if (!match.matched_date) continue;
+          if (seen.has(match.awb)) continue;
+
+          // Ambil detail lengkap supaya alamat tujuan + riwayat status keluar.
+          let entry = null;
+          try {
+            entry = await fetchSpxDetail(match.awb, cts.signal);
+          } catch (error) {
+            if (cts.cancelled) return;
+            failed++;
+            if (failed <= 5) log(`Detail ${match.awb} gagal: ${error.message}`, "warning");
+          }
+          if (!entry) continue;
+
+          const hit = matchSpxCheckpoint(entry.records, targetDate, timeRange, 5);
+          const areaText = [
+            entry.destination?.name,
+            entry.destination?.address,
+            hit?.record?.location_name,
+            hit?.record?.location_address,
+            hit?.record?.description,
+            match.matched_note,
+          ].filter(Boolean).join(" ");
+          if (kota && !matchDestination(areaText, kota)) continue;
+
+          seen.add(match.awb);
+          const matchedDate = hit?.dateTime?.date || match.matched_date;
+          const matchedTime = hit?.dateTime?.time || match.matched_time;
+          const result = buildSpxResult(match.awb, new Map([[normalizeResi(match.awb), entry]]));
+          result.tanggal = matchedDate;
+          result.jam = matchedTime;
+          result.lastUpdate = `${matchedDate} ${matchedTime}`;
+          result.status = hit?.record?.status || match.matched_status || result.status;
+          result.trackingNote = hit?.record?.description || match.matched_note || result.trackingNote;
+          results.push(result);
+          renderResults();
+          log(`✓ ${match.awb} — ${matchedDate} ${matchedTime} — ${result.status} — ${result.destination}`, "success");
+
+          if (target > 0 && results.length >= target) {
+            reachedTarget = true;
+            break;
+          }
+        }
+
+        updateStats(new Date(Date.now() - startTime), scanned);
+        const progressPct = total ? ((scanned / total) * 100).toFixed(1) : "0";
+        log(`Scan ${job.prefix} ${job.from}-${job.to} | ${scanned.toLocaleString("id-ID")}/${total.toLocaleString("id-ID")} (${progressPct}%) | valid=${found} | cocok=${results.length}${failed ? ` | gagal=${failed}` : ""}`, "info");
+      } catch (error) {
+        if (cts.cancelled) return;
+        failed++;
+        if (failed <= 5) log(`Chunk ${job.prefix}:${job.from}-${job.to} gagal: ${error.message}`, "warning");
+      }
+    }
+  };
+
+  try {
+    await Promise.all(Array.from({ length: Math.min(SPX_SCAN_PARALLEL, queue.length) }, worker));
+    renderResultsNow();
+    updateStats(new Date(Date.now() - startTime), scanned);
+    if (reachedTarget) {
+      log(`Target tercapai: ${results.length} hasil. Scan dihentikan lebih awal (${scanned.toLocaleString("id-ID")} nomor dipindai).`, "success");
+    } else if (cts.cancelled) {
+      log(`Scan SPX dihentikan. Dipindai ${scanned.toLocaleString("id-ID")}, cocok ${results.length}.`, "warning");
+    } else if (target > 0 && results.length < target) {
+      log(`Rentang habis sebelum target (${results.length}/${target}). Dipindai ${scanned.toLocaleString("id-ID")}, valid ${found}${failed ? `, gagal ${failed}` : ""}.`, "warning");
+    } else {
+      log(`Scan SPX selesai. Dipindai ${scanned.toLocaleString("id-ID")}, valid ${found}, cocok ${results.length}${failed ? `, gagal ${failed}` : ""}.`, "success");
+    }
+  } finally {
+    cts = null;
+    setButtonsDisabled(false);
+    document.getElementById("btnStop").classList.add("hidden");
+  }
+}
+
+// ═══════════════════════════════════════════════════════
+// CARI ACAK: ambil contoh paket yang punya checkpoint pada tanggal/jam
+// yang diisi. Nomor diacak, berhenti setelah sejumlah hasil.
+// ═══════════════════════════════════════════════════════
+async function btnSpxRandomClick() {
+  const jam = document.getElementById("txtJam").value.trim();
+  const tgl = document.getElementById("txtTanggal").value.trim();
+  const kota = document.getElementById("txtKota").value.trim();
+
+  if (!/^\d{4}-\d{2}(?:-\d{2})?$/.test(tgl)) {
+    log("Untuk pencarian acak, isi TANGGAL dulu (YYYY-MM-DD atau YYYY-MM).", "warning");
+    return;
+  }
+  const timeRange = parseTimeRange(jam);
+  if (jam && !timeRange) {
+    log("Format jam harus HH:mm atau HH:mm-HH:mm. Contoh: 12:00-15:00", "warning");
+    return;
+  }
+
+  const targetInput = document.getElementById("txtSpxTarget");
+  const target = Math.min(50, Math.max(1, Number.parseInt(targetInput?.value, 10) || 1));
+
+  let ranges = null;
+  try {
+    ranges = spxScanRangesFromInput();
+  } catch (error) {
+    log(`Rentang SPX tidak valid: ${error.message}`, "error");
+    return;
+  }
+  if (!ranges || ranges.length === 0) {
+    ranges = SPX_PREFIXES.map((prefix) => ({ prefix, from: 0, to: 99999 }));
+    log(`Tanpa rentang/prefix: pencarian acak di semua prefix dikenal (${SPX_PREFIXES.join(", ")}).`, "info");
+  }
+
+  log(`=== CARI ACAK: ${target} hasil | ${tgl}${jam ? ` ${jam}` : ""}${kota ? ` | tujuan ${kota}` : ""} ===`, "system");
+  await trackSpxScan(tgl, timeRange, kota, ranges, { random: true, target });
 }
 
 function parseSpxDate(value) {
@@ -576,7 +785,10 @@ function formatSpxDateTime(date) {
 // ═══════════════════════════════════════════════════════
 async function btnTrackClick() {
   const raw = document.getElementById("txtAwb").value.trim();
-  if (!raw) return;
+  if (!raw) {
+    log("Masukkan nomor resi SPX di kolom NOMOR RESI (contoh: SPXID06521264244B).", "warning");
+    return;
+  }
 
   const awbList = [...new Set(
     raw.split("\n").map(s => s.trim()).filter(s => s.length > 0)
@@ -648,11 +860,29 @@ async function btnTrackSearchClick() {
       return;
     }
     const awbs = parseSpxAwbList(document.getElementById("txtAwb").value);
-    if (awbs.length === 0) {
-      log("SPX memerlukan nomor AWB untuk tracking. Scan otomatis berdasarkan MID/tanggal belum tersedia pada API SPX yang terhubung.", "warning");
+    if (awbs.length > 0) {
+      await trackSpxSearch(tgl, jam, timeRange, kota, awbs, "kolom NOMOR RESI");
       return;
     }
-    await trackSpxSearch(tgl, jam, timeRange, kota, awbs, "kolom NOMOR RESI");
+
+    // Kolom resi kosong → scan rentang nomor (cara kerja tool desktop).
+    let ranges;
+    try {
+      ranges = spxScanRangesFromInput();
+    } catch (error) {
+      log(`Rentang SPX tidak valid: ${error.message}`, "error");
+      return;
+    }
+    if (!ranges || ranges.length === 0) {
+      log(
+        `Isi RENTANG NOMOR SPX (contoh: 065212:64000-66000), atau tempel minimal satu resi SPX di NOMOR RESI agar prefix-nya dipakai otomatis. Prefix dikenal: ${SPX_PREFIXES.join(", ")}.`,
+        "warning",
+      );
+      return;
+    }
+    const total = countSpxSerials(ranges);
+    log(`Scan otomatis: ${total.toLocaleString("id-ID")} nomor dari ${ranges.length} rentang.`, "system");
+    await trackSpxScan(tgl, timeRange, kota, ranges);
     return;
   }
 
@@ -688,8 +918,8 @@ async function btnTrackSearchClick() {
 
   startTime = Date.now();
 
-  const newPrintOnly = document.getElementById("chkNewPrintOnly").checked;
-  const realtimeAggr = document.getElementById("chkRealtimeAggr").checked;
+  const newPrintOnly = document.getElementById("chkNewPrintOnly")?.checked ?? true;
+  const realtimeAggr = document.getElementById("chkRealtimeAggr")?.checked ?? false;
 
   let seedMid = "";
   let skipMidPhase = false;
@@ -1516,12 +1746,12 @@ function btnExportClick() {
   sb += '  <Worksheet ss:Name="AWB Export">\n';
   sb += '    <Table>\n';
   sb += '      <Row>\n';
-  for (const header of ["AWB", "Status", "Penerima", "Tujuan", "Update Terakhir", "Courier"])
+  for (const header of ["AWB", "Status", "Tujuan", "Alamat Tujuan", "Status Paket", "Tanggal", "Jam", "Update Terakhir", "No. Pesanan"])
     sb += `        <Cell ss:StyleID="Header"><Data ss:Type="String">${escapeXml(header)}</Data></Cell>\n`;
   sb += '      </Row>\n';
   for (const r of results) {
     sb += '      <Row>\n';
-    for (const val of [r.awb, r.status, r.receiver, r.destination, r.lastUpdate, r.courier])
+    for (const val of [r.awb, r.status, r.destination, r.destinationAddress, r.trackingNote, r.tanggal, r.jam, r.lastUpdate, r.orderId])
       sb += `        <Cell><Data ss:Type="String">${escapeXml(val || "")}</Data></Cell>\n`;
     sb += '      </Row>\n';
   }
@@ -1553,12 +1783,16 @@ function chkSortByTimeChange() {
 }
 
 function chkNewPrintOnlyChange() {
-  settings.newPrintOnly = document.getElementById("chkNewPrintOnly").checked;
+  const el = document.getElementById("chkNewPrintOnly");
+  if (!el) return;
+  settings.newPrintOnly = el.checked;
   saveSettings();
 }
 
 function chkRealtimeAggrChange() {
-  settings.realtimeAggr = document.getElementById("chkRealtimeAggr").checked;
+  const el = document.getElementById("chkRealtimeAggr");
+  if (!el) return;
+  settings.realtimeAggr = el.checked;
   saveSettings();
 }
 
@@ -1612,7 +1846,7 @@ function openSettings() {
   document.querySelectorAll("#themeSelector .seg-btn").forEach(btn => {
     btn.classList.toggle("active", btn.dataset.theme === settings.theme);
   });
-  // Update speed buttons active state
+  // Update speed buttons active state (kalau elemennya masih ada)
   document.querySelectorAll("#speedSelector .seg-btn").forEach(btn => {
     btn.classList.toggle("active", parseInt(btn.dataset.speed) === settings.speedMultiplier);
   });
@@ -1829,17 +2063,17 @@ function createResultCard(item, hideAwb) {
     <div class="result-card-grid">
       <div class="result-field-row"><span class="result-field-label">TANGGAL</span><span class="result-field-value value-mono">${escapeXml(item.tanggal)}</span></div>
       <div class="result-field-row"><span class="result-field-label">JAM</span><span class="result-field-value value-mono">${escapeXml(item.jam)}</span></div>
-      <div class="result-field-row"><span class="result-field-label">PENGIRIM</span><span class="result-field-value">${escapeXml(item.sender || "-")}</span></div>
-      <div class="result-field-row"><span class="result-field-label">${item.courier === "SPX" ? "CATATAN TERAKHIR" : "PENERIMA"}</span><span class="result-field-value">${escapeXml(item.courier === "SPX" ? item.trackingNote || "-" : item.receiver || "-")}</span></div>
-      <div class="result-field-row"><span class="result-field-label">ALMT. PENGIRIM</span><span class="result-field-value">${escapeXml(item.senderAddress || "-")}</span></div>
-      <div class="result-field-row"><span class="result-field-label">ALMT. PENERIMA</span><span class="result-field-value">${escapeXml(item.receiverAddress || "-")}</span></div>
+      <div class="result-field-row"><span class="result-field-label">TUJUAN</span><span class="result-field-value">${escapeXml(item.destination || "-")}</span></div>
+      <div class="result-field-row"><span class="result-field-label">ALAMAT TUJUAN</span><span class="result-field-value">${escapeXml(item.destinationAddress || "-")}</span></div>
+      <div class="result-field-row"><span class="result-field-label">STATUS PAKET</span><span class="result-field-value">${escapeXml(item.trackingNote || "-")}</span></div>
+      ${item.orderId ? `<div class="result-field-row"><span class="result-field-label">NO. PESANAN</span><span class="result-field-value value-mono">${escapeXml(item.orderId)}</span></div>` : ""}
     </div>
     <hr class="result-card-divider">
   `;
 
   if (item.history && item.history.length > 0) {
     const historyId = "hist-" + Math.random().toString(36).substring(7);
-    html += `<span class="history-toggle" onclick="document.getElementById('${historyId}').classList.toggle('hidden')">detail ▾</span>`;
+    html += `<span class="history-toggle" onclick="document.getElementById('${historyId}').classList.toggle('hidden')">detail (${item.history.length}) ▾</span>`;
     html += `<div class="history-list hidden" id="${historyId}">`;
     for (const h of item.history) {
       html += `
@@ -1896,6 +2130,8 @@ function formatDuration(ms) {
 
 function setButtonsDisabled(disabled) {
   document.getElementById("btnTrack").disabled = disabled;
+  const btnRandom = document.getElementById("btnSpxRandom");
+  if (btnRandom) btnRandom.classList.toggle("hidden", disabled);
   if (disabled) {
     document.getElementById("btnTrackSearch").classList.add("hidden");
     const btnPause = document.getElementById("btnPause");

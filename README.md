@@ -1,33 +1,55 @@
-# AWB Tracker · SiCepat + SPX
+# AWB Tracker · SPX
 
-Vercel-ready web app based on the SiCepat AWB dashboard, with a second SPX mode. The **SiCepat** option keeps the live tracking/search workflow. The **SPX** option searches candidate AWBs and checks their status against the live SPX tracking API. The web app does not require an access code or login.
+Web app SPX Express (Vercel-ready). Semua mode SiCepat sudah dilepas — UI, alur kerja, dan endpoint khusus SPX. Tidak butuh kode akses atau login.
 
-## Run locally
+## Jalankan lokal
 
 ```bash
 npm ci
 npm run build
-npx vercel dev --listen 3000
+node preview-server.js
 ```
 
-Open `http://localhost:3000`. To preview only the static UI, serve the `public/` directory; Vercel API routes will not work on a plain static server.
+Buka `http://localhost:8001` (bisa diganti dengan `PORT=8002`). `preview-server.js` melayani `public/` sekaligus `/api/spx-track` dan `/api/spx-scan`, jadi cocok untuk uji tanpa `vercel dev`.
 
-## SPX live tracking and date search
+## Cara pakai
 
-Select **SPX** in the carrier switcher. The tracking and search fields are the same as SiCepat. Enter known SPX AWBs in **NOMOR RESI** to track them live.
+Ada dua alur, sama seperti web SiCepat sebelumnya:
 
-- enter a date (`YYYY-MM-DD`) or month (`YYYY-MM`), and optionally a time (`HH:mm` or `HH:mm-HH:mm`);
-- press **Lacak** in the specific-search section. The app checks live SPX tracking history and filters results by the requested date/time.
+1. **Lacak per resi** — isi **NOMOR RESI** (satu per baris) lalu klik **Lacak Resi**.
+   Contoh: `SPXID06521264244B`.
+2. **Cari berdasarkan tanggal/jam/tujuan** — kosongkan NOMOR RESI, isi **TANGGAL/BULAN** (`YYYY-MM-DD` atau `YYYY-MM`), **JAM** (`HH:mm` atau `HH:mm-HH:mm`), **KOTA/KECAMATAN TUJUAN** (opsional), dan **RENTANG NOMOR SPX**, lalu klik **🔍 Lacak**.
 
-SPX's tracking endpoint requires a known AWB, so date/time search cannot discover unknown AWB numbers. SPX timestamps are compared in WIB. The web app does not open a local file picker.
+3. **Cari acak (cepat dapat contoh)** — isi TANGGAL dan (opsional) JAM/KOTA, atur **TARGET HASIL ACAK** (1-50), lalu klik **🎲 Cari Acak**. Nomor dipilih acak dari rentang/prefix; kalau rentang dan resi kosong, dipilih acak dari semua prefix dikenal. Scan berhenti begitu jumlah hasil tercapai, jadi tidak perlu menunggu seluruh rentang selesai. Cocok untuk "cari contoh paket yang bergerak jam sekian, tampilkan alamat tujuannya".
 
-## Vercel deployment
+```
+065212:64000-66000
+063564
+```
 
-Import the `AWB-New` repository as a new Vercel project. Set the build command to `npm run build` and the output directory to `public`. Configure the server-side environment variables listed in `.env.example` in Vercel Project Settings; never put API credentials in frontend files or send them in chat.
+Satu baris satu rentang; prefix tanpa rentang berarti `00000-99999`. Kalau kolom rentang kosong, prefix diambil dari resi yang ditempel di NOMOR RESI. Prefix yang dikenal: `061609`, `063564`, `065212`, `066178`, `068265`. Timestamp dibandingkan dalam WIB dengan toleransi ±5 menit.
 
-The SiCepat live API requires `BITESHIP_SECRET` and Upstash rate-limit variables. Optional Binderbyte and R2-backed music features need their respective values. The previous public source repository contained hard-coded provider/storage credentials; revoke and rotate those credentials before using them in any deployment.
+Catatan hasil:
 
-## Tests
+- **TUJUAN** = nama hub terakhir/terdekat (mis. `Cijaku Hub`), **ALAMAT TUJUAN** = kecamatan/kabupaten/provinsi hub tersebut.
+- **STATUS PAKET** = deskripsi checkpoint yang cocok (tanggal/jam yang dicari) atau checkpoint terakhir untuk lacak per resi.
+- Tombol **detail (n)** membuka seluruh riwayat checkpoint beserta hub + alamat tiap checkpoint.
+- SPX tidak mengirim nama/alamat penerima maupun pengirim, jadi kolom itu tidak ditampilkan. Nomor pesanan Shopee (`sls_tn`) ikut ditampilkan bila ada.
+
+## Endpoint
+
+| Endpoint | Sumber SPX | Kegunaan |
+|---|---|---|
+| `/api/spx-track?awb=...` | `spx.co.id/shipment/order/open/order/get_order_info?spx_tn=...` | Detail satu resi: status Indonesia, riwayat checkpoint, hub + alamat tujuan, nomor pesanan. `retcode 2` → HTTP 404. |
+| `/api/spx-scan?prefix=&from=&to=&date=&time=` | `spx.co.id/api/v2/fleet_order/tracking/search` (signature SHA-256) | Scan rentang serial untuk mencocokkan tanggal/jam. Maks 800 nomor per panggilan; klien memecah rentang dan melanjutkan dari `nextFrom`. |
+
+Scan memakai endpoint ringan untuk menyaring tanggal/jam, lalu hanya kandidat yang cocok diambil detailnya lewat `/api/spx-track` — supaya pemindaian ribuan nomor tetap cepat dan hemat bandwidth.
+
+## Deploy Vercel
+
+Import repo ini sebagai project baru: build command `npm run build`, output directory `public`. Endpoint SPX publik tidak butuh API key. Variabel di `.env.example` hanya diperlukan untuk fitur lama (music/R2); fitur SPX tidak memakainya.
+
+## Tes
 
 ```bash
 node --test spx-data.test.js

@@ -11,11 +11,18 @@ export function parseSpxAwbList(value) {
 
 export function formatSpxAwb(value) {
   const resi = normalizeResi(value);
-  if (!resi || resi.startsWith("SPXID")) return resi;
+  if (!resi) return "";
+  // If already in SPXID format, ensure it ends with "B"
+  if (resi.startsWith("SPXID")) {
+    // Remove existing B suffix then add it back to normalize
+    return resi.replace(/B$/, "") + "B";
+  }
+  // Add SPXID prefix and ensure B suffix
   return `SPXID${resi.replace(/B$/, "")}B`;
 }
 
-function formatSpxDateTime(value) {
+// ── Waktu WIB (Asia/Jakarta) ─────────────────────────────
+export function formatSpxDateTime(value) {
   if (!value) return null;
   const raw = typeof value === "number" ? new Date(value * 1000) : String(value);
   const date = raw instanceof Date
@@ -49,32 +56,238 @@ function checkpointLocation(record) {
   return location?.location_name || location?.name || "";
 }
 
+// ── Label status SPX → Bahasa Indonesia ──────────────────
+export const SPX_STATUS_LABELS = {
+  "SLSTN Created": "Resi Dibuat",
+  Manifested: "Manifest",
+  "Dropoff Done By Domestic Seller": "Diserahkan Penjual",
+  "Pickup From Domestic Seller": "Dijemput dari Penjual",
+  "Enter Domestic First Mile Hub": "Masuk Hub Asal",
+  "Packed in First Mile Hub": "Dikemas di Hub Asal",
+  "Left Domestic First Mile Hub": "Keluar Hub Asal",
+  "Enter Domestic Sorting Center": "Masuk Pusat Sortir",
+  "Packed in Domestic Sorting Centre": "Disortir",
+  "Domestic Line Haul Transportation": "Dalam Perjalanan",
+  "Domestic Line Haul End": "Tiba di Lokasi Transit",
+  "Enter Last Mile Hub": "Masuk Hub Tujuan",
+  "Delivery Driver Assigned": "Kurir Ditugaskan",
+  "Out For Delivery": "Sedang Diantar",
+  Delivered: "Terkirim",
+};
+
+export function humanizeSpxStatus(status) {
+  const raw = String(status ?? "").trim();
+  if (!raw) return "Belum ada status";
+  return SPX_STATUS_LABELS[raw] || raw;
+}
+
+// Alamat SPX mentah: "ID BANTEN KAB. LEBAK CIJAKU  73V3+2H7, Kec. Cijaku, Kabupaten Lebak, Banten"
+// → "Kec. Cijaku, Kabupaten Lebak, Banten"
+export function formatSpxAddress(value) {
+  const raw = String(value ?? "").trim();
+  if (!raw) return "";
+  const clean = raw.replace(/^ID\s+/i, "").replace(/\s+/g, " ");
+  const parts = clean.split(",").map((part) => part.trim()).filter(Boolean);
+  if (parts.length === 0) return "";
+
+  // Mulai dari bagian administratif pertama (Kec./Kel./Desa/Kab./Kota),
+  // supaya deretan kode pos/plus-code di depan tidak ikut tampil.
+  const startIndex = parts.findIndex((part) =>
+    /^(kec\.?|kecamatan|kel\.?|kelurahan|desa|kab\.?|kabupaten|kota)(\s|$)/i.test(part),
+  );
+  if (startIndex > 0) {
+    // Ikutkan satu bagian sebelumnya kalau itu nama kelurahan/daerah
+    // (pendek, tanpa angka, bukan deretan KAB./KOTA).
+    const previous = parts[startIndex - 1];
+    const keepPrevious = previous
+      && previous.length <= 25
+      && !/\d/.test(previous)
+      && !/(kab\.?|kota|kec\.?|kel\.?)/i.test(previous);
+    return parts.slice(keepPrevious ? startIndex - 1 : startIndex).join(", ");
+  }
+
+  // Tidak ada penanda administratif: buang bagian pertama kalau isinya
+  // hanya kapital + plus code.
+  const first = parts[0];
+  const letters = first.replace(/[^A-Za-z]/g, "");
+  if (parts.length > 1 && (!letters || letters === letters.toUpperCase())) {
+    return parts.slice(1).join(", ");
+  }
+  return parts.join(", ");
+}
+
+// Tujuan = hub terakhir yang diketahui. Kalau paket sudah antar/terkirim pakai
+// lokasi checkpoint terbaru; kalau masih transit pakai next_location.
+export function deriveSpxDestination(records) {
+  const list = Array.isArray(records) ? records : [];
+  const first = list[0] || {};
+  const latestName = String(first.tracking_name || first.status || "");
+  const finalLeg = /delivered|out for delivery|delivery driver/i.test(latestName);
+  let location = finalLeg ? first.current_location : null;
+
+  if (!location) {
+    for (const record of list) {
+      for (const candidate of [record.next_location, record.current_location]) {
+        if (candidate && (candidate.location_name || candidate.full_address)) {
+          location = candidate;
+          break;
+        }
+      }
+      if (location) break;
+    }
+  }
+  location = location || {};
+  const name = String(location.location_name || location.name || "").trim();
+  const address = formatSpxAddress(location.full_address || location.address || "");
+  return {
+    name,
+    address,
+    area: [name, address].filter(Boolean).join(", "),
+    raw: String(location.full_address || "").trim(),
+  };
+}
+
 export function buildSpxResult(awb, tracking) {
   const resi = normalizeResi(awb);
   const entry = tracking.get(resi);
   const latestDate = entry?.latest_checkpoint_date ?? "";
   const latestDateTime = formatSpxDateTime(latestDate);
+  const destination = entry?.destination || { name: "", address: "", area: "", raw: "" };
 
   return {
     awb: entry?.waybill_id ?? awb,
-    status: entry?.latest_status || "Tidak ditemukan",
+    status: entry ? humanizeSpxStatus(entry.latest_status) : "Tidak ditemukan",
+    statusRaw: entry?.latest_status || "",
     receiver: "-",
     trackingNote: entry?.latest_note || "-",
-    destination: entry?.location || "-",
+    destination: destination.name || "-",
+    destinationAddress: destination.address || "-",
+    destinationArea: destination.area || "",
+    orderId: entry?.sls_tn || "",
     lastUpdate: latestDateTime ? `${latestDateTime.date} ${latestDateTime.time}` : latestDate || "-",
     jam: latestDateTime?.time ?? "-",
     tanggal: latestDateTime?.date ?? "-",
     courier: "SPX",
     sender: "-",
     senderAddress: "-",
-    receiverAddress: "-",
+    receiverAddress: destination.address || "-",
     history: entry?.records?.map((record) => {
-      const dateTime = formatSpxDateTime(record.actual_time);
+      const dateTime = formatSpxDateTime(record.actual_time ?? record.timestamp);
+      const locationName = record.location_name || checkpointLocation(record);
+      const locationAddress = record.location_address
+        || formatSpxAddress(
+          record.location?.full_address || record.current_location?.full_address || "",
+        );
       return {
         date: dateTime ? `${dateTime.date} ${dateTime.time}` : String(record.actual_time ?? ""),
-        description: String(record.description || record.status || record.tracking_name || record.message || ""),
-        location: checkpointLocation(record),
+        description: String(
+          record.description || record.message || record.status_raw || record.status || record.tracking_name || "",
+        ),
+        location: [locationName, locationAddress].filter(Boolean).join(" — "),
       };
     }) ?? [],
   };
 }
+
+// ═══════════════════════════════════════════════════════
+// SCAN SPX BERDASARKAN NOMOR (prefix + serial 5 digit)
+// Meniru AWB Tool (SPX) By RB: tidak ada endpoint daftar AWB,
+// jadi nomor resi dipindai satu per satu lalu checkpoint-nya
+// dicocokkan dengan tanggal/jam target.
+// ═══════════════════════════════════════════════════════
+
+// Prefix 6 digit SPX yang pernah terlihat pada data nyata.
+export const SPX_PREFIXES = ["061609", "063564", "065212", "066178", "068265"];
+
+const SERIAL_MIN = 0;
+const SERIAL_MAX = 99999;
+
+export function spxAwbFromSerial(prefix, serial) {
+  return `SPXID${prefix}${String(serial).padStart(5, "0")}B`;
+}
+
+// Terima satu atau beberapa baris:
+//   065212                  → serial 00000-99999
+//   065212:64000-66000      → serial 64000-66000
+//   065212 64000-66000
+// Baris kosong / diawali # diabaikan.
+export function parseSpxSerialRanges(value) {
+  const ranges = [];
+  for (const rawLine of String(value ?? "").split(/[\r\n]+/)) {
+    const line = rawLine.trim();
+    if (!line || line.startsWith("#")) continue;
+
+    const match = line.match(/^(\d{6})\s*(?:[:=]\s*|\s+)?(\d{1,5})?\s*(?:-{1,2}\s*(\d{1,5}))?$/);
+    if (!match) {
+      throw new Error(`Baris "${line}" tidak valid. Contoh: 065212:64000-66000`);
+    }
+    const prefix = match[1];
+    if (!SPX_PREFIXES.includes(prefix)) {
+      throw new Error(
+        `Prefix ${prefix} belum dikenal. Gunakan salah satu: ${SPX_PREFIXES.join(", ")}`,
+      );
+    }
+    const from = match[2] ? Number(match[2]) : SERIAL_MIN;
+    const to = match[3] ? Number(match[3]) : match[2] ? Number(match[2]) : SERIAL_MAX;
+    if (from > to) throw new Error(`Rentang ${line} terbalik (awal > akhir).`);
+    if (to > SERIAL_MAX) throw new Error(`Serial ${to} melebihi ${SERIAL_MAX}.`);
+    ranges.push({ prefix, from, to });
+  }
+  return ranges;
+}
+
+export function countSpxSerials(ranges) {
+  return ranges.reduce((total, { from, to }) => total + (to - from + 1), 0);
+}
+
+// Pecah rentang jadi potongan (chunk) yang dikirim ke /api/spx-scan.
+// randomize=true → urutan chunk diacak supaya hasil pertama cepat keluar
+// tanpa harus menyisir serial dari awal.
+export function buildSpxScanJobs(ranges, chunkSize = 500, randomize = false, random = Math.random) {
+  const size = Math.max(1, Math.floor(chunkSize));
+  const jobs = [];
+  for (const { prefix, from, to } of ranges) {
+    for (let start = from; start <= to; start += size) {
+      jobs.push({ prefix, from: start, to: Math.min(start + size - 1, to) });
+    }
+  }
+  if (randomize) {
+    for (let i = jobs.length - 1; i > 0; i--) {
+      const j = Math.floor(random() * (i + 1));
+      const swap = jobs[i];
+      jobs[i] = jobs[j];
+      jobs[j] = swap;
+    }
+  }
+  return jobs;
+}
+
+export function* iterateSpxAwbSerials(ranges) {
+  for (const { prefix, from, to } of ranges) {
+    for (let serial = from; serial <= to; serial++) {
+      yield spxAwbFromSerial(prefix, serial);
+    }
+  }
+}
+
+// Cari checkpoint yang cocok dengan tanggal (YYYY-MM-DD / YYYY-MM) dan jam.
+// records dari API SPX berurutan terbaru → terlama, jadi iterasi dibalik
+// supaya checkpoint paling awal yang cocok yang dipakai.
+export function matchSpxCheckpoint(records, targetDate, timeRange = null, toleranceMinutes = 0) {
+  if (!Array.isArray(records) || !records.length) return null;
+  for (let index = records.length - 1; index >= 0; index--) {
+    const record = records[index];
+    const dateTime = formatSpxDateTime(record.actual_time ?? record.timestamp);
+    if (!dateTime) continue;
+    if (!dateTime.date.startsWith(targetDate)) continue;
+    if (timeRange) {
+      const [hour, minute] = dateTime.time.split(":").map(Number);
+      const minutes = hour * 60 + minute;
+      if (minutes + toleranceMinutes < timeRange.start) continue;
+      if (minutes - toleranceMinutes > timeRange.end) continue;
+    }
+    return { record, dateTime };
+  }
+  return null;
+}
+
