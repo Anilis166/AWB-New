@@ -13,6 +13,7 @@ import {
   iterateSpxAwbSerials,
   matchSpxCheckpoint,
   matchSpxCreation,
+  matchSpxCreationOrCheckpoint,
   parseSpxAwbList,
   parseSpxSerialRanges,
   spxAwbFromSerial,
@@ -92,6 +93,28 @@ test("finds the resi creation checkpoint and matches its print time", () => {
   assert.equal(matchSpxCreation(records, "2026-11-20", { start: 600, end: 660 }), null);
   assert.equal(matchSpxCreation(records, "2026-11-25"), null);
   assert.equal(matchSpxCreation([], "2026-11-20"), null);
+});
+
+test("prefers the print time but still matches moved packages via other checkpoints", () => {
+  const records = [
+    { status_raw: "Delivered", actual_time: "2026-11-25T03:15:00.000Z" },        // 10:15 WIB
+    { status_raw: "Out For Delivery", actual_time: "2026-11-25T01:00:00.000Z" }, // 08:00 WIB
+    { status_raw: "Manifested", actual_time: "2026-11-20T05:20:00.000Z" },      // 12:20 WIB
+    { status_raw: "SLSTN Created", actual_time: "2026-11-20T05:12:00.000Z" },   // 12:12 WIB
+  ];
+  // Window jam cetak → yang dipakai checkpoint cetak (paling awal).
+  const printed = matchSpxCreationOrCheckpoint(records, "2026-11-20", { start: 720, end: 780 });
+  assert.equal(printed.record.status_raw, "SLSTN Created");
+  assert.equal(printed.dateTime.time, "12:12");
+
+  // Window jam gerakan (bukan jam cetak) → fallback ke checkpoint lain.
+  const moved = matchSpxCreationOrCheckpoint(records, "2026-11-25", { start: 480, end: 540 });
+  assert.equal(moved.record.status_raw, "Out For Delivery");
+  assert.equal(moved.dateTime.time, "08:00");
+
+  // Tanggal di luar semua checkpoint tetap tidak cocok.
+  assert.equal(matchSpxCreationOrCheckpoint(records, "2026-11-26", { start: 0, end: 60 }), null);
+  assert.equal(matchSpxCreationOrCheckpoint([], "2026-11-20"), null);
 });
 
 test("labels SPX statuses in Indonesian", () => {

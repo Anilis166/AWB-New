@@ -10,7 +10,7 @@
 // per bongkahan (chunk) lalu mengumpulkan hasilnya sendiri.
 
 import { createHash } from "node:crypto";
-import { formatSpxDateTime, matchSpxCheckpoint, matchSpxCreation } from "../public/spx-data.js";
+import { formatSpxDateTime, matchSpxCheckpoint } from "../public/spx-data.js";
 
 const SPX_BASE = "https://spx.co.id";
 const SPX_SALT = "MGViZmZmZTYzZDJhNDgxY2Y1N2ZlN2Q1ZWJkYzlmZDY=";
@@ -135,7 +135,6 @@ export default async function handler(req, res) {
   const targetDate = String(req.query?.date || "").trim();
   const timeRange = parseTimeRange(req.query?.time);
   const matchOnly = String(req.query?.matchOnly ?? "1") !== "0";
-  const creationOnly = String(req.query?.creationOnly ?? "") === "1";
 
   if (!/^\d{6}$/.test(prefix)) {
     return res.status(400).json({
@@ -177,8 +176,10 @@ export default async function handler(req, res) {
 
   const handleEntry = (entry, serial) => {
     found++;
-    const matchFn = creationOnly ? matchSpxCreation : matchSpxCheckpoint;
-    const hit = matchFn(entry.records, targetDate, timeRange, TIME_TOLERANCE_MIN);
+    // Prefilter pakai "checkpoint mana pun" — superset dari pencocokan cetak
+    // + fallback checkpoint yang dilakukan klien, supaya tidak ada kandidat
+    // yang terbuang di server.
+    const hit = matchSpxCheckpoint(entry.records, targetDate, timeRange, TIME_TOLERANCE_MIN);
     if (hit) {
       matches.push({
         awb: entry.awb,

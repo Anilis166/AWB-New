@@ -36,7 +36,7 @@ Selama scan/pencarian berjalan ada tombol **⏸ Pause** (berubah jadi **▶ Lanj
 Catatan hasil:
 
 - **AWAL CETAK RESI** = checkpoint paling awal (`SLSTN Created` / `Manifested`), yaitu saat nomor resi dibuat/dicetak.
-- Pencarian tanggal/jam **selalu mencocokkan jam cetak resi**, bukan jam update terakhir. Jadi mengisi `2026-12-03` + `11:00-23:59` berarti mencari resi yang dicetak antara jam tersebut — walaupun sekarang paketnya sudah bergerak atau terkirim.
+- Pencarian tanggal/jam mencocokkan **jam cetak resi** lebih dulu (`SLSTN Created` / `Manifested`), lalu **checkpoint lain** sebagai fallback. Artinya resi yang dicetak pada jam tersebut tetap ketemu walau sekarang sudah bergerak/terkirim, dan paket yang bergerak pada jam tersebut juga tetap ketemu walau dicetak lebih awal. Kalau yang cocok adalah checkpoint selain jam cetak, kartu menampilkan **TGL. COCOK / JAM COCOK / STATUS SAAT COCOK** di bawah AWAL CETAK RESI.
 - Kalau ada resi tanpa jejak cetak, dipakai checkpoint paling awal sebagai gantinya (ditandai sebagai AWAL CETAK).
 - **TUJUAN** = nama hub terakhir/terdekat (mis. `Cijaku Hub`), **ALAMAT TUJUAN** = kecamatan/kabupaten/provinsi hub tersebut.
 - **STATUS TERKINI** dan **UPDATE TERAKHIR** adalah data terakhir paket (informasi tambahan, bukan dasar pencocokan).

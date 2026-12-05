@@ -119,6 +119,16 @@ export function matchSpxCreation(records, targetDate, timeRange = null, toleranc
   return created;
 }
 
+// Pencocokan "gabungan": utamakan jam cetak resi (SLSTN Created/Manifested)
+// supaya hasil tetap sesuai kolom TANGGAL/JAM dan AWAL CETAK RESI. Kalau jam
+// cetak tidak masuk window, checkpoint lain yang cocok dipakai sebagai
+// fallback — paket yang sudah bergerak tetap ketemu (seperti sebelum fix),
+// dan kartu menampilkan TGL/JAM COCOK saat checkpoint itu bukan jam cetak.
+export function matchSpxCreationOrCheckpoint(records, targetDate, timeRange = null, toleranceMinutes = 0) {
+  return matchSpxCreation(records, targetDate, timeRange, toleranceMinutes)
+    || matchSpxCheckpoint(records, targetDate, timeRange, toleranceMinutes);
+}
+
 // Resi "fresh": seluruh checkpoint masih sebatas pembuatan/manifest,
 // belum ada pickup/dropoff/sortir/linehaul.
 export function isFreshSpxEntry(entry) {
