@@ -10,7 +10,7 @@
 // per bongkahan (chunk) lalu mengumpulkan hasilnya sendiri.
 
 import { createHash } from "node:crypto";
-import { formatSpxDateTime, matchSpxCheckpoint } from "../public/spx-data.js";
+import { formatSpxDateTime, matchSpxCreation } from "../public/spx-data.js";
 
 const SPX_BASE = "https://spx.co.id";
 const SPX_SALT = "MGViZmZmZTYzZDJhNDgxY2Y1N2ZlN2Q1ZWJkYzlmZDY=";
@@ -176,10 +176,10 @@ export default async function handler(req, res) {
 
   const handleEntry = (entry, serial) => {
     found++;
-    // Prefilter pakai "checkpoint mana pun" — superset dari pencocokan cetak
-    // + fallback checkpoint yang dilakukan klien, supaya tidak ada kandidat
-    // yang terbuang di server.
-    const hit = matchSpxCheckpoint(entry.records, targetDate, timeRange, TIME_TOLERANCE_MIN);
+    // Prefilter hanya loloskan resi yang jam CETAKNYA cocok dengan kolom
+    // TANGGAL/JAM. Checkpoint gerakan tidak dihitung, sesuai permintaan:
+    // hasil harus sesuai awal cetak resi.
+    const hit = matchSpxCreation(entry.records, targetDate, timeRange, TIME_TOLERANCE_MIN);
     if (hit) {
       matches.push({
         awb: entry.awb,

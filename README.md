@@ -20,7 +20,7 @@ Ada dua alur, sama seperti web SiCepat sebelumnya:
    Contoh: `SPXID06521264244B`.
 2. **Cari berdasarkan tanggal/jam/tujuan** — kosongkan NOMOR RESI, isi **TANGGAL/BULAN** (`YYYY-MM-DD` atau `YYYY-MM`), **JAM** (`HH:mm` atau `HH:mm-HH:mm`), **KOTA/KECAMATAN TUJUAN** (opsional), dan **RENTANG NOMOR SPX**, lalu klik **🔍 Lacak**.
 
-3. **Cari acak (cepat dapat contoh)** — isi TANGGAL dan (opsional) JAM/KOTA, atur **TARGET HASIL ACAK** (1-50), lalu klik **🎲 Cari Acak**. Nomor dipilih acak dari rentang/prefix; kalau rentang dan resi kosong, dipilih acak dari semua prefix dikenal. Scan berhenti begitu jumlah hasil tercapai, jadi tidak perlu menunggu seluruh rentang selesai. Cocok untuk "cari contoh paket yang bergerak jam sekian, tampilkan alamat tujuannya".
+3. **Cari acak (cepat dapat contoh)** — isi TANGGAL dan (opsional) JAM/KOTA, atur **TARGET HASIL ACAK** (1-50), lalu klik **🎲 Cari Acak**. Nomor dipilih acak dari rentang/prefix; kalau rentang dan resi kosong, dipilih acak dari semua prefix dikenal. Scan berhenti begitu jumlah hasil tercapai, jadi tidak perlu menunggu seluruh rentang selesai. Cocok untuk "cari contoh resi yang dicetak jam sekian, tampilkan alamat tujuannya".
 
 ```
 065212:64000-66000
@@ -35,8 +35,8 @@ Selama scan/pencarian berjalan ada tombol **⏸ Pause** (berubah jadi **▶ Lanj
 
 Catatan hasil:
 
-- **AWAL CETAK RESI** = checkpoint paling awal (`SLSTN Created` / `Manifested`), yaitu saat nomor resi dibuat/dicetak.
-- Pencarian tanggal/jam mencocokkan **jam cetak resi** lebih dulu (`SLSTN Created` / `Manifested`), lalu **checkpoint lain** sebagai fallback. Artinya resi yang dicetak pada jam tersebut tetap ketemu walau sekarang sudah bergerak/terkirim, dan paket yang bergerak pada jam tersebut juga tetap ketemu walau dicetak lebih awal. Kalau yang cocok adalah checkpoint selain jam cetak, kartu menampilkan **TGL. COCOK / JAM COCOK / STATUS SAAT COCOK** di bawah AWAL CETAK RESI.
+- **AWAL CETAK RESI** = checkpoint paling awal (`SLSTN Created` / `Created` / `Manifested`), yaitu saat nomor resi dibuat/dicetak.
+- Pencarian tanggal/jam **hanya mencocokkan jam cetak resi**, bukan checkpoint gerakan atau jam update terakhir. Mengisi `2026-12-04` berarti hanya resi yang **dicetak** pada tanggal itu yang muncul — resi yang dicetak `2026-11-03` lalu bergerak pada `2026-12-04` tidak ikut. Karena itu hasil hanya muncul kalau rentang nomor yang dipindai memang berisi blok resi yang dicetak pada tanggal/jam tersebut.
 - Kalau ada resi tanpa jejak cetak, dipakai checkpoint paling awal sebagai gantinya (ditandai sebagai AWAL CETAK).
 - **TUJUAN** = nama hub terakhir/terdekat (mis. `Cijaku Hub`), **ALAMAT TUJUAN** = kecamatan/kabupaten/provinsi hub tersebut.
 - **STATUS TERKINI** dan **UPDATE TERAKHIR** adalah data terakhir paket (informasi tambahan, bukan dasar pencocokan).

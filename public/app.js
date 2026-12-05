@@ -11,7 +11,7 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261205014222";
+import { getGuestUser } from "./guest.js?v=20261205021027";
 import {
   buildSpxResult,
   buildSpxScanJobs,
@@ -21,12 +21,12 @@ import {
   formatSpxAwb,
   humanizeSpxStatus,
   isFreshSpxEntry,
-  matchSpxCreationOrCheckpoint,
+  matchSpxCreation,
   normalizeResi,
   parseSpxAwbList,
   parseSpxSerialRanges,
   SPX_PREFIXES,
-} from "./spx-data.js?v=20261205014222";
+} from "./spx-data.js?v=20261205021027";
 
 // ── Constants ──
 const PREFIX = "0046";
@@ -595,12 +595,13 @@ function onlyFreshResiEnabled() {
   return Boolean(document.getElementById("chkOnlyFresh")?.checked);
 }
 
-// Pencarian mencocokkan jam cetak resi (SLSTN Created/Manifested) lebih dulu,
-// lalu checkpoint lain sebagai fallback. Jadi resi yang sudah bergerak tetap
-// ketemu walau jam cetaknya di luar window, dan kartu tetap menampilkan
-// AWAL CETAK RESI + TGL/JAM COCOK saat yang cocok bukan jam cetak.
+// Pencarian HANYA mencocokkan jam cetak resi (SLSTN Created / Created /
+// Manifested), bukan checkpoint gerakan. Jadi hasil yang tampil selalu cocok
+// dengan kolom TANGGAL/JAM dan AWAL CETAK RESI; resi yang hanya bergerak di
+// jam tersebut tidak ikut muncul. Fallback ke checkpoint tertua hanya kalau
+// resi benar-benar tidak punya jejak cetak.
 function matchSpxByMode(records, targetDate, timeRange, tolerance = 5) {
-  return matchSpxCreationOrCheckpoint(records, targetDate, timeRange, tolerance);
+  return matchSpxCreation(records, targetDate, timeRange, tolerance);
 }
 
 async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {

@@ -82,10 +82,13 @@ export function humanizeSpxStatus(status) {
 }
 
 // Status yang menandakan resi baru dibuat dan belum disentuh kurir.
-export const SPX_PRE_PICKUP_STATUSES = ["SLSTN Created", "Manifested"];
+// Endpoint ringan (tracking/search) memakai nama pendek "Created",
+// sedangkan detail (get_order_info) memakai "SLSTN Created"/"Manifested".
+export const SPX_PRE_PICKUP_STATUSES = ["SLSTN Created", "Created", "Manifested"];
 
-// Titik "awal cetak": checkpoint paling awal (SLSTN Created / Manifested).
-// Dipakai untuk mencocokkan jam cetak resi sesuai kolom TANGGAL/JAM.
+// Titik "awal cetak": checkpoint paling awal (SLSTN Created / Created /
+// Manifested). Dipakai untuk mencocokkan jam cetak resi sesuai kolom
+// TANGGAL/JAM.
 export function findSpxCreation(records) {
   const list = Array.isArray(records) ? records : [];
   if (list.length === 0) return null;
@@ -117,16 +120,6 @@ export function matchSpxCreation(records, targetDate, timeRange = null, toleranc
     if (minutes - toleranceMinutes > timeRange.end) return null;
   }
   return created;
-}
-
-// Pencocokan "gabungan": utamakan jam cetak resi (SLSTN Created/Manifested)
-// supaya hasil tetap sesuai kolom TANGGAL/JAM dan AWAL CETAK RESI. Kalau jam
-// cetak tidak masuk window, checkpoint lain yang cocok dipakai sebagai
-// fallback — paket yang sudah bergerak tetap ketemu (seperti sebelum fix),
-// dan kartu menampilkan TGL/JAM COCOK saat checkpoint itu bukan jam cetak.
-export function matchSpxCreationOrCheckpoint(records, targetDate, timeRange = null, toleranceMinutes = 0) {
-  return matchSpxCreation(records, targetDate, timeRange, toleranceMinutes)
-    || matchSpxCheckpoint(records, targetDate, timeRange, toleranceMinutes);
 }
 
 // Resi "fresh": seluruh checkpoint masih sebatas pembuatan/manifest,
