@@ -10,7 +10,7 @@
 // per bongkahan (chunk) lalu mengumpulkan hasilnya sendiri.
 
 import { createHash } from "node:crypto";
-import { formatSpxDateTime, matchSpxCreation } from "../public/spx-data.js";
+import { formatSpxDateTime, findSpxPrintCheckpoint, matchSpxCheckpoint, matchSpxCreation } from "../public/spx-data.js";
 
 const SPX_BASE = "https://spx.co.id";
 const SPX_SALT = "MGViZmZmZTYzZDJhNDgxY2Y1N2ZlN2Q1ZWJkYzlmZDY=";
@@ -179,7 +179,26 @@ export default async function handler(req, res) {
     // Prefilter hanya loloskan resi yang jam CETAKNYA cocok dengan kolom
     // TANGGAL/JAM. Checkpoint gerakan tidak dihitung, sesuai permintaan:
     // hasil harus sesuai awal cetak resi.
-    const hit = matchSpxCreation(entry.records, targetDate, timeRange, TIME_TOLERANCE_MIN);
+    let hit = matchSpxCreation(entry.records, targetDate, timeRange, TIME_TOLERANCE_MIN);
+    if (!hit && !findSpxPrintCheckpoint(entry.records)) {
+      // Endpoint tracking/search sering hanya mengirim beberapa checkpoint
+      // terakhir, jadi jejak cetak bisa tidak ada. Jangan langsung buang:
+      // kirim sebagai kandidat dan biarkan klien memverifikasi dengan riwayat
+      // lengkap /api/spx-track. Dua kasus:
+      // 1. ada checkpoint gerakan di window target → kandidat;
+      // 2. tanggal target lebih lama dari checkpoint tertua → jam cetak
+      //    mungkin di luar window riwayat, jadi kandidat juga.
+      hit = matchSpxCheckpoint(entry.records, targetDate, timeRange, TIME_TOLERANCE_MIN);
+      if (!hit && entry.records.length > 0) {
+        const oldest = formatSpxDateTime(
+          entry.records[entry.records.length - 1].actual_time
+            ?? entry.records[entry.records.length - 1].timestamp,
+        );
+        if (oldest && targetDate < oldest.date) {
+          hit = { record: entry.records[entry.records.length - 1], dateTime: oldest };
+        }
+      }
+    }
     if (hit) {
       matches.push({
         awb: entry.awb,

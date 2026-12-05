@@ -18,7 +18,7 @@ Ada dua alur, sama seperti web SiCepat sebelumnya:
 
 1. **Lacak per resi** — isi **NOMOR RESI** (satu per baris) lalu klik **Lacak Resi**.
    Contoh: `SPXID06521264244B`.
-2. **Cari berdasarkan tanggal/jam/tujuan** — kosongkan NOMOR RESI, isi **TANGGAL/BULAN** (`YYYY-MM-DD` atau `YYYY-MM`), **JAM** (`HH:mm` atau `HH:mm-HH:mm`), **KOTA/KECAMATAN TUJUAN** (opsional), dan **RENTANG NOMOR SPX**, lalu klik **🔍 Lacak**.
+2. **Cari berdasarkan tanggal/jam/tujuan** — kosongkan NOMOR RESI, isi **TANGGAL/BULAN** (`YYYY-MM-DD` atau `YYYY-MM`), **JAM** (`HH:mm` atau `HH:mm-HH:mm`), **KOTA/KECAMATAN TUJUAN** (opsional), dan **RENTANG NOMOR SPX** (opsional), lalu klik **🔍 Lacak**. Kalau rentang kosong, aplikasi memindai acak lintas prefix dikenal sampai **TARGET HASIL ACAK** tercapai atau **Stop** ditekan.
 
 3. **Cari acak (cepat dapat contoh)** — isi TANGGAL dan (opsional) JAM/KOTA, atur **TARGET HASIL ACAK** (1-50), lalu klik **🎲 Cari Acak**. Nomor dipilih acak dari rentang/prefix; kalau rentang dan resi kosong, dipilih acak dari semua prefix dikenal. Scan berhenti begitu jumlah hasil tercapai, jadi tidak perlu menunggu seluruh rentang selesai. Cocok untuk "cari contoh resi yang dicetak jam sekian, tampilkan alamat tujuannya".
 
@@ -27,7 +27,7 @@ Ada dua alur, sama seperti web SiCepat sebelumnya:
 063564
 ```
 
-Satu baris satu rentang; prefix tanpa rentang berarti `00000-99999`. Kalau kolom rentang kosong, dipakai resi di **NOMOR RESI** sebagai jangkar: aplikasi memindai ±1.000 nomor di sekitar resi itu (blok cetakan terbaru), bukan seluruh 100.000. Prefix apa pun yang 6 digit diterima, jadi prefix baru tidak perlu didaftarkan dulu. Timestamp dibandingkan dalam WIB dengan toleransi ±5 menit.
+Satu baris satu rentang; prefix tanpa rentang berarti `00000-99999`. Kalau kolom rentang kosong: tombol **🔍 Lacak** memindai acak lintas prefix dikenal, sedangkan **🎲 Cari Acak** memakai resi di **NOMOR RESI** sebagai jangkar dan memindai ±1.000 nomor di sekitarnya. Nomor resi SPX **tidak urut waktu** (satu blok bisa berisi tanggal cetak acak dan banyak nomor kosong), jadi posisi rentang tidak menentukan tanggal — yang menentukan adalah jumlah nomor yang dipindai. Prefix apa pun yang 6 digit diterima, jadi prefix baru tidak perlu didaftarkan dulu. Timestamp dibandingkan dalam WIB dengan toleransi ±5 menit.
 
 Toggle **HANYA RESI FRESH (BELUM DIJEMPUT)** menyaring hasil: hanya resi yang seluruh checkpoint-nya masih sebatas pembuatan/manifest (`SLSTN Created`, `Manifested`) — belum ada pickup, sortir, atau linehaul. Cocok untuk mencari resi baru yang belum diserahkan ke kurir; kalau dinyalakan untuk tanggal lama, hasilnya biasanya kosong karena paketnya sudah bergerak.
 
@@ -36,8 +36,8 @@ Selama scan/pencarian berjalan ada tombol **⏸ Pause** (berubah jadi **▶ Lanj
 Catatan hasil:
 
 - **AWAL CETAK RESI** = checkpoint paling awal (`SLSTN Created` / `Created` / `Manifested`), yaitu saat nomor resi dibuat/dicetak.
-- Pencarian tanggal/jam **hanya mencocokkan jam cetak resi**, bukan checkpoint gerakan atau jam update terakhir. Mengisi `2026-12-04` berarti hanya resi yang **dicetak** pada tanggal itu yang muncul — resi yang dicetak `2026-11-03` lalu bergerak pada `2026-12-04` tidak ikut. Karena itu hasil hanya muncul kalau rentang nomor yang dipindai memang berisi blok resi yang dicetak pada tanggal/jam tersebut.
-- Kalau ada resi tanpa jejak cetak, dipakai checkpoint paling awal sebagai gantinya (ditandai sebagai AWAL CETAK).
+- Pencarian tanggal/jam **hanya mencocokkan jam cetak resi**, bukan checkpoint gerakan atau jam update terakhir. Mengisi `2026-12-04` berarti hanya resi yang **dicetak** pada tanggal itu yang muncul — resi yang dicetak `2026-11-03` lalu bergerak pada `2026-12-04` tidak ikut. Karena nomor resi tidak urut waktu, posisi rentang bukan penentu: hasil bergantung pada berapa nomor yang dipindai, dan rentang boleh dikosongkan (scan acak lintas prefix).
+- Kalau ada resi tanpa jejak cetak, **AWAL CETAK RESI** memakai checkpoint paling awal yang tersedia (hanya untuk tampilan). Resi seperti itu tidak pernah dianggap cocok oleh pencarian tanggal/jam — supaya hasil tidak pernah memakai jam gerakan.
 - **TUJUAN** = nama hub terakhir/terdekat (mis. `Cijaku Hub`), **ALAMAT TUJUAN** = kecamatan/kabupaten/provinsi hub tersebut.
 - **STATUS TERKINI** dan **UPDATE TERAKHIR** adalah data terakhir paket (informasi tambahan, bukan dasar pencocokan).
 - Tombol **detail (n)** membuka seluruh riwayat checkpoint beserta hub + alamat tiap checkpoint.

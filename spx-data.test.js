@@ -8,6 +8,7 @@ import {
   formatSpxAddress,
   formatSpxAwb,
   findSpxCreation,
+  findSpxPrintCheckpoint,
   humanizeSpxStatus,
   isFreshSpxEntry,
   iterateSpxAwbSerials,
@@ -119,6 +120,16 @@ test("matches the print time only, never a later movement checkpoint", () => {
   assert.equal(scanHit.record.status, "Created");
   assert.equal(scanHit.dateTime.time, "12:12");
   assert.equal(matchSpxCreation(scanRecords, "2026-11-25", { start: 480, end: 540 }), null);
+
+  // Tanpa jejak cetak sama sekali (riwayat terpotong): jangan menebak dari
+  // checkpoint gerakan, tapi AWAL CETAK RESI (tampilan) tetap pakai tertua.
+  const movementOnly = [
+    { status: "SOC_LHUnloaded", actual_time: "2026-12-04T23:08:09.000Z" },
+    { status: "SOC_LHTransporting", actual_time: "2026-12-04T04:50:09.000Z" },
+  ];
+  assert.equal(findSpxPrintCheckpoint(movementOnly), null);
+  assert.equal(matchSpxCreation(movementOnly, "2026-12-04"), null);
+  assert.equal(findSpxCreation(movementOnly).dateTime.date, "2026-12-04");
 });
 
 test("labels SPX statuses in Indonesian", () => {

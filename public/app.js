@@ -11,7 +11,7 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261205021027";
+import { getGuestUser } from "./guest.js?v=20261205024712";
 import {
   buildSpxResult,
   buildSpxScanJobs,
@@ -26,7 +26,7 @@ import {
   parseSpxAwbList,
   parseSpxSerialRanges,
   SPX_PREFIXES,
-} from "./spx-data.js?v=20261205021027";
+} from "./spx-data.js?v=20261205024712";
 
 // ── Constants ──
 const PREFIX = "0046";
@@ -395,7 +395,45 @@ async function fetchSpxDetail(awb, signal = null) {
     error.status = response.status;
     throw error;
   }
+  rememberSpxPrefix(awb);
   return payload.result;
+}
+
+// ── Prefix SPX yang pernah terlihat ──────────────────────
+// Nomor resi SPX diterbitkan per batch prefix (mis. batch November = 061xxx-
+// 069xxx). Prefix baru tidak bisa ditebak dari tanggal, jadi prefix dipelajari
+// dari resi yang benar-benar dicek dan disimpan di localStorage.
+const SPX_PREFIX_STORE = "awb_spx_prefixes";
+
+function spxPrefixFromAwb(awb) {
+  const digits = normalizeResi(awb).replace(/^SPXID/, "").replace(/B$/, "");
+  return /^\d{11}$/.test(digits) ? digits.slice(0, 6) : "";
+}
+
+function rememberSpxPrefix(awb) {
+  const prefix = spxPrefixFromAwb(awb);
+  if (!prefix) return;
+  try {
+    const stored = JSON.parse(localStorage.getItem(SPX_PREFIX_STORE) || "[]");
+    const list = Array.isArray(stored) ? stored : [];
+    localStorage.setItem(
+      SPX_PREFIX_STORE,
+      JSON.stringify([prefix, ...list.filter((item) => item !== prefix)].slice(0, 20)),
+    );
+  } catch {
+    // localStorage penuh/diblokir — abaikan
+  }
+}
+
+function knownSpxPrefixes() {
+  let stored = [];
+  try {
+    stored = JSON.parse(localStorage.getItem(SPX_PREFIX_STORE) || "[]");
+  } catch {
+    stored = [];
+  }
+  const learned = Array.isArray(stored) ? stored : [];
+  return [...new Set([...learned, ...SPX_PREFIXES])].filter((prefix) => /^\d{6}$/.test(prefix));
 }
 
 async function trackSpxBatch(awbList) {
@@ -710,12 +748,16 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
           if (!entry) continue;
 
           const hit = matchSpxByMode(entry.records, targetDate, timeRange, 5);
+          // Server bisa mengirim kandidat dari riwayat terpotong (tanpa jejak
+          // cetak). Hanya terima kalau riwayat lengkap benar-benar punya
+          // checkpoint cetak yang cocok — jangan pakai jam gerakan.
+          if (!hit) continue;
           const areaText = [
             entry.destination?.name,
             entry.destination?.address,
-            hit?.record?.location_name,
-            hit?.record?.location_address,
-            hit?.record?.description,
+            hit.record?.location_name,
+            hit.record?.location_address,
+            hit.record?.description,
             match.matched_note,
           ].filter(Boolean).join(" ");
           if (kota && !matchDestination(areaText, kota)) continue;
@@ -725,16 +767,16 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
           }
 
           seen.add(match.awb);
-          const matchedDate = hit?.dateTime?.date || match.matched_date;
-          const matchedTime = hit?.dateTime?.time || match.matched_time;
+          const matchedDate = hit.dateTime.date;
+          const matchedTime = hit.dateTime.time;
           const result = buildSpxResult(match.awb, new Map([[normalizeResi(match.awb), entry]]));
           result.tanggal = matchedDate;
           result.jam = matchedTime;
           result.matchDate = matchedDate;
           result.matchTime = matchedTime;
-          result.matchStatus = hit?.record?.status || match.matched_status || "";
-          result.matchNote = hit?.record?.description || match.matched_note || "";
-          result.matchLocation = hit?.record?.location_name || match.matched_location || "";
+          result.matchStatus = hit.record?.status || "";
+          result.matchNote = hit.record?.description || "";
+          result.matchLocation = hit.record?.location_name || "";
           results.push(result);
           renderResults();
           log(`✓ ${match.awb} — ${matchedDate} ${matchedTime} — ${result.status} — ${result.destination}`, "success");
@@ -932,10 +974,25 @@ async function btnTrackSearchClick() {
       return;
     }
     if (!ranges || ranges.length === 0) {
+      // Tanpa rentang & tanpa resi jangkar: nomor SPX tidak urut waktu
+      // (satu blok bisa berisi tanggal cetak acak), jadi blok tanggal tidak
+      // bisa ditebak dari nomor. Pindai acak lintas prefix dikenal sampai
+      // TARGET HASIL ACAK tercapai atau user menekan Stop.
+      const targetInput = document.getElementById("txtSpxTarget");
+      const target = Math.min(50, Math.max(1, Number.parseInt(targetInput?.value, 10) || 1));
+      const prefixes = knownSpxPrefixes();
+      ranges = prefixes.map((prefix) => ({ prefix, from: 0, to: 99999 }));
       log(
-        `Isi RENTANG NOMOR SPX (contoh: 065212:64000-66000), atau tempel minimal satu resi SPX di NOMOR RESI agar prefix-nya dipakai otomatis. Prefix dikenal: ${SPX_PREFIXES.join(", ")}.`,
-        "warning",
+        `Rentang kosong → scan acak di ${prefixes.length} prefix (${prefixes.join(", ")}). Target ${target} hasil; ubah TARGET HASIL ACAK kalau mau lebih banyak, atau tekan Stop untuk berhenti.`,
+        "info",
       );
+      if (prefixes.length === SPX_PREFIXES.length) {
+        log(
+          "Belum ada prefix dari resi yang pernah dicek. Tempel minimal 1 resi dari tanggal itu di NOMOR RESI lalu buka lagi pencariannya, supaya batch prefix resi tersebut ikut dipindai.",
+          "warning",
+        );
+      }
+      await trackSpxScan(tgl, timeRange, kota, ranges, { random: true, target });
       return;
     }
     const total = countSpxSerials(ranges);

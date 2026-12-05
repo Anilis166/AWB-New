@@ -88,10 +88,10 @@ export const SPX_PRE_PICKUP_STATUSES = ["SLSTN Created", "Created", "Manifested"
 
 // Titik "awal cetak": checkpoint paling awal (SLSTN Created / Created /
 // Manifested). Dipakai untuk mencocokkan jam cetak resi sesuai kolom
-// TANGGAL/JAM.
-export function findSpxCreation(records) {
+// TANGGAL/JAM. Mengembalikan null kalau resi tidak punya jejak cetak —
+// pencarian tidak boleh menebak dari checkpoint gerakan.
+export function findSpxPrintCheckpoint(records) {
   const list = Array.isArray(records) ? records : [];
-  if (list.length === 0) return null;
   let best = null;
   for (const record of list) {
     const raw = String(record.status_raw || record.status || record.tracking_name || "").trim();
@@ -102,6 +102,15 @@ export function findSpxCreation(records) {
       best = { record, dateTime };
     }
   }
+  return best;
+}
+
+// Untuk TAMPILAN kartu: kalau tidak ada jejak cetak, pakai checkpoint
+// paling awal yang tersedia sebagai AWAL CETAK RESI (ditandai di README).
+export function findSpxCreation(records) {
+  const list = Array.isArray(records) ? records : [];
+  if (list.length === 0) return null;
+  const best = findSpxPrintCheckpoint(list);
   if (best) return best;
   const oldest = list[list.length - 1];
   const dateTime = formatSpxDateTime(oldest.actual_time ?? oldest.timestamp);
@@ -109,7 +118,7 @@ export function findSpxCreation(records) {
 }
 
 export function matchSpxCreation(records, targetDate, timeRange = null, toleranceMinutes = 0) {
-  const created = findSpxCreation(records);
+  const created = findSpxPrintCheckpoint(records);
   if (!created) return null;
   const { date, time } = created.dateTime;
   if (!date.startsWith(targetDate)) return null;
