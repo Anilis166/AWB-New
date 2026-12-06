@@ -1,0 +1,102 @@
+import test from "node:test";
+import assert from "node:assert/strict";
+
+import {
+  buildTikiResult,
+  humanizeTikiStatus,
+  isFreshTiki,
+  matchTikiPrint,
+  normalizeTikiResi,
+  parseTikiAwbList,
+  parseTikiDateTime,
+  tikiEpoch,
+} from "./public/tiki-data.js";
+import { tikiWindow } from "./api/_tiki.js";
+
+// Fixture nyata dari mobile API TIKI (resi 660021312345).
+const SAMPLE = {
+  cnno: "660021312345",
+  sender_reference: "",
+  origin_tariff: "BGR01.00",
+  destination_tariff_code: "CGK01.00",
+  destination_city_name: "DKI Jakarta",
+  product: "REG",
+  sys_created_on: "2021-02-02 17:19:54",
+  consignor_name: "MARIETHA",
+  consignor_address: "Jawa Barat",
+  consignee_name: "LEONARD",
+  consignee_address: "DKI Jakarta",
+  weight: 1,
+  history: [
+    { entry_date: "2021-02-03 10:43:10", status: "POD 01", entry_name: "PANJANG [JAKARTA]", entry_place: "JAKARTA", noted: "Success / [M] RECEIVED BY : RISA" },
+    { entry_date: "2021-02-03 07:13:38", status: "DEL 01", entry_name: "PANJANG [JAKARTA]", entry_place: "JAKARTA", noted: "With Delivery Courier" },
+    { entry_date: "2021-02-02 17:19:54", status: "MDE 01", entry_name: "CILEBUT [BOGOR]", entry_place: "BOGOR", noted: "Shipment Data Entry at BOGOR" },
+  ],
+};
+
+test("normalizeTikiResi hanya menyisakan angka", () => {
+  assert.equal(normalizeTikiResi(" 6600-2131-2345 "), "660021312345");
+  assert.equal(normalizeTikiResi("abc"), "");
+});
+
+test("parseTikiAwbList unik dan urut", () => {
+  assert.deepEqual(
+    parseTikiAwbList("660021312345\n660021312346, 660021312345"),
+    ["660021312345", "660021312346"],
+  );
+});
+
+test("jam cetak TIKI dibaca apa adanya (WIB, tidak digeser 7 jam)", () => {
+  assert.deepEqual(parseTikiDateTime("2021-02-02 17:19:54"), { date: "2021-02-02", time: "17:19" });
+  assert.equal(tikiEpoch("2021-02-02 17:19:54"), Date.parse("2021-02-02T17:19:54+07:00"));
+});
+
+test("buildTikiResult memetakan field penting ke bentuk kartu", () => {
+  const result = buildTikiResult(SAMPLE);
+  assert.equal(result.awb, "660021312345");
+  assert.equal(result.createdDate, "2021-02-02");
+  assert.equal(result.createdTime, "17:19");
+  assert.equal(result.destination, "DKI Jakarta");
+  assert.equal(result.destinationAddress, "DKI Jakarta");
+  assert.equal(result.status, "Terkirim");
+  assert.equal(result.trackingNote, "Success / [M] RECEIVED BY : RISA");
+  assert.equal(result.lastUpdate, "2021-02-03 10:43");
+  assert.equal(result.courier, "TIKI");
+  assert.equal(result.receiver, "LEONARD");
+  // riwayat terbaru dulu
+  assert.equal(result.history[0].date, "2021-02-03 10:43");
+  assert.equal(result.history.at(-1).date, "2021-02-02 17:19");
+});
+
+test("isFreshTiki hanya true kalau seluruh riwayat data entry (MDE)", () => {
+  assert.equal(isFreshTiki({ history: [{ status: "MDE 01" }] }), true);
+  assert.equal(isFreshTiki(SAMPLE), false);
+  assert.equal(isFreshTiki({ history: [] }), false);
+});
+
+test("matchTikiPrint memakai sys_created_on + toleransi 5 menit", () => {
+  const item = { ...SAMPLE, sys_created_on: "2026-11-20 11:55:30" };
+  assert.ok(matchTikiPrint(item, "2026-11-20", { start: 12 * 60, end: 15 * 60 }, 5));
+  assert.equal(matchTikiPrint(item, "2026-11-20", { start: 12 * 60, end: 15 * 60 }, 4), null);
+  assert.equal(matchTikiPrint(item, "2026-11-19", null, 5), null);
+});
+
+test("humanizeTikiStatus menerjemahkan kode status", () => {
+  assert.equal(humanizeTikiStatus("MDE 01"), "Resi Dibuat (Data Entry)");
+  assert.equal(humanizeTikiStatus("POD 01"), "Terkirim");
+  assert.equal(humanizeTikiStatus("XYZ 99"), "XYZ 99");
+});
+
+test("tikiWindow: jam 12:00-15:00 → 11:55-15:05 WIB", () => {
+  const window = tikiWindow("2026-11-20", { start: 12 * 60, end: 15 * 60 });
+  assert.equal(window.start, Date.parse("2026-11-20T11:55:00+07:00"));
+  assert.equal(window.end, Date.parse("2026-11-20T15:05:59+07:00"));
+});
+
+test("tikiWindow: bulan penuh & tanggal tidak valid", () => {
+  const window = tikiWindow("2026-11", null);
+  assert.equal(window.start, Date.parse("2026-10-31T23:55:00+07:00"));
+  assert.equal(window.end, Date.parse("2026-11-30T23:59:59+07:00") + 5 * 60_000);
+  assert.equal(tikiWindow("2026-13", null), null);
+  assert.equal(tikiWindow("20-11-20", null), null);
+});

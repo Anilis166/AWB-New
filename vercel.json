@@ -6,7 +6,9 @@
     "api/spx-scan.js": { "maxDuration": 60 },
     "api/spx-track.js": { "maxDuration": 30 },
     "api/spx-batches.js": { "maxDuration": 60 },
-    "api/spx-feed.js": { "maxDuration": 20 }
+    "api/spx-feed.js": { "maxDuration": 20 },
+    "api/tiki-scan.js": { "maxDuration": 60 },
+    "api/tiki-track.js": { "maxDuration": 30 }
   },
   "headers": [
     {

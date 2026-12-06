@@ -11,7 +11,7 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261206051947";
+import { getGuestUser } from "./guest.js?v=20261206090440";
 import {
   buildSpxResult,
   buildSpxScanJobs,
@@ -26,12 +26,11 @@ import {
   parseSpxAwbList,
   parseSpxSerialRanges,
   SPX_PREFIXES,
-} from "./spx-data.js?v=20261206051947";
-
+} from "./spx-data.js?v=20261206090440";
 // ── Constants ──
 const PREFIX = "0046";
 const FIXED_FIELD = "0000";
-let COURIER = "spx";
+let COURIER = "tiki";
 const MAX_CONCURRENT = 32;  // match desktop tool (32 threads)
 const SAVE_EVERY = 100;
 
@@ -43,7 +42,7 @@ let _spxPaused = false; // pause khusus scan/pencarian SPX
 let nextResolver = null;
 let startTime = null;
 let ml = null;
-let settings = { theme: "JINX", speedMultiplier: 2, hideAwbColumn: false, sortByTime: false, newPrintOnly: true, realtimeAggr: false };
+let settings = { theme: "JINX", speedMultiplier: 2, hideAwbColumn: false, sortByTime: false, newPrintOnly: true, realtimeAggr: false, courier: "tiki" };
 let logQueue = [];
 let logRafId = null;
 let progress = null; // { phase, checkedMids, checkedAreas, foundMid, ... }
@@ -172,6 +171,8 @@ document.addEventListener("DOMContentLoaded", () => {
 async function initApp() {
   loadSettings();
   applyTheme(settings.theme);
+  COURIER = settings.courier === "spx" ? "spx" : "tiki";
+  applyCourierUI();
   ml = await AwbMlEngine.loadWithSeed();
   log("Siap. Kurir: " + COURIER, "info");
   log(`Mesin ML dimuat: ${ml.history.length} data | ${Object.keys(ml.cityKdes).length} kota KDE | batas AREA=${ml.getAreaCeiling()}`, "system");
@@ -251,6 +252,9 @@ async function initApp() {
   document.getElementById("btnSettingsCancel").onclick = closeSettings;
   const btnExportModel = document.getElementById("btnExportModel");
   if (btnExportModel) btnExportModel.onclick = btnExportModelClick;
+  document.querySelectorAll("#courierSelector .seg-btn").forEach((btn) => {
+    btn.addEventListener("click", () => setCourier(btn.dataset.courier));
+  });
   document.getElementById("chkHideAwbColumn").onchange = chkHideAwbChange;
   document.getElementById("chkSortByTime").onchange = chkSortByTimeChange;
   // Theme selector buttons
@@ -961,6 +965,250 @@ async function btnSpxRandomClick() {
   await trackSpxScan(tgl, timeRange, kota, ranges, { random: true, target });
 }
 
+// ═══════════════════════════════════════════════════════
+// TIKI — ekspedisi default
+//
+// Nomor resi TIKI 12 digit dan BERURUTAN menurut jam cetak, jadi tidak perlu
+// prefix, rentang, crawler, atau cache: server mencari nomor pertama yang jam
+// cetaknya masuk jendela, lalu membaca nomor berurutan. Semua pencocokan
+// memakai jam CETAK resi (`sys_created_on`), bukan jam gerakan.
+// ═══════════════════════════════════════════════════════
+
+function setCourier(name) {
+  COURIER = name === "spx" ? "spx" : "tiki";
+  settings.courier = COURIER;
+  saveSettings();
+  applyCourierUI();
+  log(`Ekspedisi aktif: ${COURIER.toUpperCase()}.`, "system");
+}
+
+function applyCourierUI() {
+  const isTiki = COURIER === "tiki";
+  const title = `AWB Tracker · ${isTiki ? "TIKI" : "SPX"}`;
+  document.title = title;
+
+  const appTitle = document.getElementById("appTitle");
+  if (appTitle) appTitle.textContent = title;
+  const badge = document.querySelector(".app-badge");
+  if (badge) badge.textContent = isTiki ? "AUTOMATED TIKI TRACKER · V3 WEB" : "AUTOMATED SPX TRACKER · V2.1 WEB";
+
+  document.querySelectorAll("#courierSelector .seg-btn").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.courier === COURIER);
+  });
+
+  const groupLabel = document.getElementById("searchGroupLabel");
+  if (groupLabel) groupLabel.textContent = `PENCARIAN ${isTiki ? "TIKI" : "SPX"}`;
+
+  // Rentang nomor & tombol acak hanya relevan untuk SPX.
+  document.getElementById("spxScanGroup")?.classList.toggle("hidden", isTiki);
+  document.getElementById("btnSpxRandom")?.classList.toggle("hidden", isTiki);
+
+  const courierHint = document.getElementById("courierHint");
+  if (courierHint) {
+    courierHint.textContent = isTiki
+      ? "TIKI: isi tanggal/jam, hasil keluar sendiri. Tidak perlu prefix/rentang."
+      : "SPX: isi tanggal/jam. Batch (prefix) dicari otomatis; rentang opsional.";
+  }
+  const kotaLabel = document.getElementById("kotaLabel");
+  if (kotaLabel) kotaLabel.textContent = isTiki ? "PROVINSI TUJUAN" : "KOTA / KECAMATAN TUJUAN";
+  const kotaHint = document.getElementById("kotaHint");
+  if (kotaHint) {
+    kotaHint.textContent = isTiki
+      ? "Opsional. TIKI hanya menyediakan provinsi tujuan (bukan kecamatan)."
+      : "Opsional. Dicocokkan dengan hub + alamat tujuan paket.";
+  }
+  const kotaInput = document.getElementById("txtKota");
+  if (kotaInput) kotaInput.placeholder = isTiki ? "Misal: Jawa Barat, Riau" : "Misal: Cikarang, Lebak";
+
+  const targetHint = document.getElementById("targetHint");
+  if (targetHint) {
+    targetHint.textContent = isTiki
+      ? "1-100. Berapa resi yang ditampilkan; pencarian berhenti setelah tercapai."
+      : "1-50. Dipakai tombol 🎲 Cari Acak: nomor diacak, berhenti setelah N hasil.";
+  }
+  const targetInput = document.getElementById("txtSpxTarget");
+  if (targetInput) {
+    targetInput.max = isTiki ? "100" : "50";
+    if (isTiki && Number(targetInput.value) <= 1) targetInput.value = "20";
+  }
+
+  const awbInput = document.getElementById("txtAwb");
+  if (awbInput) {
+    awbInput.placeholder = isTiki ? "660021312345\n660112860598" : "SPXID06521264244B\nSPXID06521264398B";
+  }
+  const trackBtn = document.getElementById("btnTrack");
+  if (trackBtn) trackBtn.textContent = isTiki ? "Lacak Resi TIKI" : "Lacak Resi";
+}
+
+async function fetchTikiDetail(awb, signal = null) {
+  const response = await fetch(`/api/tiki-track?awb=${encodeURIComponent(awb)}`, {
+    signal: signal || AbortSignal.timeout(20000),
+  });
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch {
+    // biarkan jatuh ke error di bawah
+  }
+  if (!response.ok || !payload?.ok) {
+    const error = new Error(payload?.error || `HTTP ${response.status}`);
+    error.status = response.status;
+    throw error;
+  }
+  return payload.result;
+}
+
+async function trackTikiBatch(awbList) {
+  const button = document.getElementById("btnTrack");
+  button.disabled = true;
+  cts = { cancelled: false };
+  results = [];
+  startTime = Date.now();
+  renderResultsNow();
+  log(`Melacak ${awbList.length} resi TIKI...`, "system");
+
+  let done = 0;
+  let index = 0;
+  const worker = async () => {
+    while (!cts.cancelled) {
+      const myIndex = index++;
+      if (myIndex >= awbList.length) return;
+      const awb = String(awbList[myIndex]).replace(/[^\d]/g, "");
+      const current = ++done;
+      try {
+        const result = await fetchTikiDetail(awb);
+        results.push(result);
+        renderResults();
+        log(`✓ [${current}/${awbList.length}] ${result.awb} — ${result.createdDate} ${result.createdTime} — ${result.destination}`, "success");
+      } catch (error) {
+        const notFound = error.status === 404 || /tidak terdaftar/i.test(error.message);
+        results.push({
+          awb,
+          status: notFound ? "Tidak ditemukan" : `Gagal: ${error.message}`,
+          trackingNote: notFound ? "Nomor resi tidak terdaftar di TIKI." : error.message,
+          destination: "-",
+          destinationAddress: "-",
+          lastUpdate: "-",
+          jam: "-",
+          tanggal: "-",
+          courier: "TIKI",
+          history: [],
+        });
+        renderResults();
+        log(`✗ ${awb} — ${notFound ? "tidak ditemukan" : error.message}`, notFound ? "warning" : "error");
+      }
+      updateStats(new Date(Date.now() - startTime), done);
+    }
+  };
+
+  await Promise.all(Array.from({ length: Math.min(4, awbList.length) }, worker));
+  renderResultsNow();
+  cts = null;
+  button.disabled = false;
+  log(`Pelacakan TIKI selesai: ${results.length} resi.`, "success");
+}
+
+async function trackTikiSearchFlow(tgl, jam, kota) {
+  if (!/^\d{4}-\d{2}(?:-\d{2})?$/.test(tgl)) {
+    log("Tanggal wajib format YYYY-MM-DD atau YYYY-MM. Contoh: 2026-11-20 atau 2026-11.", "warning");
+    return;
+  }
+  const timeRange = parseTimeRange(jam);
+  if (jam && !timeRange) {
+    log("Format jam harus HH:mm atau HH:mm-HH:mm. Contoh: 11:00-13:00", "warning");
+    return;
+  }
+
+  const targetInput = document.getElementById("txtSpxTarget");
+  const limit = Math.min(100, Math.max(1, Number.parseInt(targetInput?.value, 10) || 20));
+  const onlyFresh = onlyFreshResiEnabled();
+
+  setButtonsDisabled(true);
+  document.getElementById("btnStop").classList.remove("hidden");
+  const controller = new AbortController();
+  _spxPaused = false;
+  cts = {
+    cancelled: false,
+    spx: true,
+    signal: controller.signal,
+    abort() {
+      this.cancelled = true;
+      controller.abort();
+    },
+  };
+
+  results = [];
+  startTime = Date.now();
+  renderResultsNow();
+  updateStats(new Date(0), 0);
+
+  log("=== PENCARIAN TIKI: TANGGAL/JAM ===", "system");
+  log(`Target=${tgl} | Jam=${jam || "sepanjang hari"} | Kota=${kota || "semua"} | Target hasil=${limit} | Fresh=${onlyFresh ? "hanya resi baru" : "semua"}`, "info");
+  log("Nomor resi TIKI berurutan menurut jam cetak; server mencari posisi jam itu lalu membaca resi di sekitarnya.", "system");
+
+  let start = null;
+  let scanned = 0;
+  let calls = 0;
+
+  try {
+    while (results.length < limit && !cts.cancelled && scanned < 700 && calls < 8) {
+      if (_spxPaused) {
+        await sleep(200);
+        continue;
+      }
+      const params = new URLSearchParams({ date: tgl, limit: String(limit - results.length) });
+      if (jam) params.set("time", jam);
+      if (kota) params.set("kota", kota);
+      if (start) params.set("start", String(start));
+      if (onlyFresh) params.set("fresh", "1");
+
+      calls++;
+      const response = await fetch(`/api/tiki-scan?${params}`, { signal: cts.signal });
+      let payload = null;
+      try {
+        payload = await response.json();
+      } catch {
+        throw new Error(`HTTP ${response.status}`);
+      }
+      if (!response.ok || !payload?.ok) throw new Error(payload?.error || `HTTP ${response.status}`);
+
+      scanned += payload.scanned || 0;
+      for (const row of payload.rows || []) {
+        results.push(row);
+        log(`✓ ${row.awb} — ${row.createdDate} ${row.createdTime} — ${row.destination}`, "success");
+      }
+      renderResults();
+      updateStats(new Date(Date.now() - startTime), scanned);
+      log(`TIKI dipindai ${scanned} nomor | cocok ${results.length}/${limit}`, "info");
+
+      if (payload.quota?.remaining !== null && payload.quota?.remaining !== undefined && calls === 1) {
+        log(`Sisa kuota TIKI: ${payload.quota.remaining}/${payload.quota.limit ?? "?"} request.`, "system");
+      }
+      if (payload.note) log(payload.note, results.length ? "info" : "warning");
+      if (!payload.nextStart) break;
+      start = payload.nextStart;
+    }
+
+    renderResultsNow();
+    updateStats(new Date(Date.now() - startTime), scanned);
+    if (cts.cancelled) {
+      log(`Pencarian TIKI dihentikan. Dipindai ${scanned}, cocok ${results.length}. Hasil tetap ditampilkan.`, "warning");
+    } else if (results.length === 0) {
+      log(`TIKI: tidak ada resi yang DICETAK pada ${tgl}${jam ? ` jam ${jam}` : ""}${kota ? ` tujuan ${kota}` : ""}.`, "warning");
+    } else {
+      log(`Pencarian TIKI selesai. Dipindai ${scanned}, cocok ${results.length}.`, "success");
+    }
+  } catch (error) {
+    if (!cts?.cancelled) {
+      log(`Pencarian TIKI gagal: ${error.message}`, "error");
+    }
+  } finally {
+    cts = null;
+    setButtonsDisabled(false);
+    document.getElementById("btnStop").classList.add("hidden");
+  }
+}
+
 function parseSpxDate(value) {
   if (typeof value === "number") return new Date(value * 1000);
   const date = String(value ?? "");
@@ -999,6 +1247,11 @@ async function btnTrackClick() {
     raw.split("\n").map(s => s.trim()).filter(s => s.length > 0)
   )];
   if (awbList.length === 0) return;
+
+  if (COURIER === "tiki") {
+    trackTikiBatch(awbList);
+    return;
+  }
 
   if (COURIER === "spx") {
     trackSpxBatch(awbList);
@@ -1114,6 +1367,11 @@ async function btnTrackSearchClick() {
   const jam = document.getElementById("txtJam").value.trim();
   const tgl = document.getElementById("txtTanggal").value.trim();
   const kota = document.getElementById("txtKota").value.trim();
+
+  if (COURIER === "tiki") {
+    await trackTikiSearchFlow(tgl, jam, kota);
+    return;
+  }
 
   if (COURIER === "spx") {
     const timeRange = parseTimeRange(jam);
@@ -2472,8 +2730,8 @@ function updateStats(duration, scanned = 0) {
   const success = results.filter(r => {
     const s = (r.status || "").toLowerCase();
     const failed = s.startsWith("gagal") || s.startsWith("error") || s.includes("failed");
-    const spxWithoutStatus = COURIER === "spx" && (s === "belum ada status" || s === "tidak ditemukan");
-    return !failed && !spxWithoutStatus;
+    const withoutStatus = s === "belum ada status" || s === "tidak ditemukan";
+    return !failed && !withoutStatus;
   }).length;
   document.getElementById("txtBerhasil").textContent = success;
   document.getElementById("txtDipindai").textContent = scanned || 0;
@@ -2490,7 +2748,7 @@ function formatDuration(ms) {
 function setButtonsDisabled(disabled) {
   document.getElementById("btnTrack").disabled = disabled;
   const btnRandom = document.getElementById("btnSpxRandom");
-  if (btnRandom) btnRandom.classList.toggle("hidden", disabled);
+  if (btnRandom) btnRandom.classList.toggle("hidden", disabled || COURIER !== "spx");
   if (disabled) {
     document.getElementById("btnTrackSearch").classList.add("hidden");
     const btnPause = document.getElementById("btnPause");

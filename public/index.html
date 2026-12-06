@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0">
-  <title>AWB Tracker · SPX</title>
+  <title>AWB Tracker · TIKI</title>
   <link rel="icon" href="New-AWB.png">
   <link rel="manifest" href="manifest.json">
   <meta name="theme-color" content="#0a0a0f">
@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600&family=Fira+Code:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=20261206051947">
+  <link rel="stylesheet" href="style.css?v=20261206090440">
   <link rel="stylesheet" href="carrier.css">
 
   <!-- ========================================== -->
@@ -92,7 +92,7 @@
     <div class="hud-container">
         <div class="brand-header">
             <img src="New-AWB.png" alt="Logo AWB Tracker" class="custom-logo">
-            <h1 class="brand-title"><span class="white-text">AWB Tracker</span> <span class="cyan-text">SPX</span></h1>
+            <h1 class="brand-title"><span class="white-text">AWB Tracker</span> <span class="cyan-text">TIKI</span></h1>
             <div class="brand-sub">AUTOMATED AWB TRACKER · V2.1 WEB</div>
         </div>
 
@@ -149,10 +149,10 @@
       <div class="splash-orbit">
         <div class="splash-orbit-dot"></div>
       </div>
-      <img class="splash-logo-icon" src="New-AWB.png" alt="AWB Tracker SPX">
+      <img class="splash-logo-icon" src="New-AWB.png" alt="AWB Tracker">
     </div>
     <!-- Wordmark -->
-    <div class="splash-wordmark">AWB TRACKER · SPX</div>
+    <div class="splash-wordmark">AWB TRACKER · TIKI</div>
     <div class="splash-subtitle">- AUTOMATED AWB TRACKER V2.1 -</div>
     <!-- Status -->
     <div class="splash-status-row">
@@ -161,16 +161,16 @@
     </div>
     <div class="splash-segbar" id="splashSegbar"></div>
     <!-- Footer -->
-    <div class="splash-footer">v2.1.0 WEB &nbsp;•&nbsp; build 2026.12.06 05:19</div>
+    <div class="splash-footer">v2.1.0 WEB &nbsp;•&nbsp; build 2026.12.06 09:04</div>
   </div>
 </div>
 
 <!-- ═══ TOPBAR ═══ -->
 <header class="topbar">
   <div class="topbar-left">
-    <img class="topbar-logo" src="New-AWB.png" alt="AWB Tracker SPX">
-    <span id="appTitle" class="app-title">AWB Tracker · SPX</span>
-    <span class="app-badge">AUTOMATED SPX TRACKER · V2.1 WEB</span>
+    <img class="topbar-logo" src="New-AWB.png" alt="AWB Tracker">
+    <span id="appTitle" class="app-title">AWB Tracker · TIKI</span>
+    <span class="app-badge">AUTOMATED TIKI TRACKER · V3 WEB</span>
   </div>
   <div class="topbar-right">
 
@@ -186,6 +186,16 @@
   <aside id="sidebar" class="sidebar">
     <div class="sidebar-scroll">
 
+      <!-- Group 0: Ekspedisi -->
+      <div class="sidebar-group">
+        <label class="field-label">EKSPEDISI</label>
+        <div class="segmented-control" id="courierSelector">
+          <button class="seg-btn active" data-courier="tiki">TIKI</button>
+          <button class="seg-btn" data-courier="spx">SPX</button>
+        </div>
+        <p class="field-hint" id="courierHint">TIKI: isi tanggal/jam, hasil keluar sendiri. Tidak perlu prefix/rentang.</p>
+      </div>
+
       <!-- Group 1: Tracking -->
       <div class="sidebar-group">
         <div class="group-header">
@@ -194,7 +204,7 @@
           <button id="musicToggle" class="music-toggle-btn" title="Music Player">🎵</button>
         </div>
         <label class="field-label">NOMOR RESI</label>
-        <textarea id="txtAwb" class="field-input textarea" rows="4" placeholder="SPXID06521264244B&#10;SPXID06521264398B"></textarea>
+        <textarea id="txtAwb" class="field-input textarea" rows="4" placeholder="660021312345&#10;660112860598"></textarea>
         <p class="field-hint">1+ nomor resi per baris. Kosongkan kalau mau scan berdasarkan tanggal/jam/tujuan.</p>
         <button id="btnTrack" class="btn-primary" style="margin-top:12px;">Lacak Resi</button>
       </div>
@@ -203,7 +213,7 @@
       <div id="specificSearchGroup" class="sidebar-group">
         <div class="group-header">
           <div class="group-dot" style="background:var(--amber);box-shadow:0 0 6px var(--amber-glow);"></div>
-          <span class="group-label">PENCARIAN SPX</span>
+          <span class="group-label" id="searchGroupLabel">PENCARIAN TIKI</span>
         </div>
 
         <div class="field-row">
@@ -219,12 +229,12 @@
           </div>
         </div>
 
-        <label class="field-label">KOTA / KECAMATAN TUJUAN</label>
+        <label class="field-label" id="kotaLabel">PROVINSI TUJUAN</label>
         <input id="txtKota" type="text" class="field-input" placeholder="Misal: Cikarang, Lebak" title="Ketik nama kota/kecamatan tujuan" list="kotaList" autocomplete="off">
         <datalist id="kotaList"></datalist>
-        <p class="field-hint">Opsional. Dicocokkan dengan hub + alamat tujuan paket.</p>
+        <p class="field-hint" id="kotaHint">Opsional. TIKI hanya menyediakan provinsi tujuan (bukan kecamatan).</p>
 
-        <div id="spxScanGroup">
+        <div id="spxScanGroup" class="hidden">
           <label class="field-label">RENTANG NOMOR SPX</label>
           <textarea id="txtSpxRange" class="field-input textarea" rows="2" placeholder="065212:64000-66000" spellcheck="false"></textarea>
           <p class="field-hint">Satu baris satu rentang: <b>065212:64000-66000</b> atau <b>065212</b> (penuh 00000-99999). Kosongkan untuk scan acak lintas prefix dikenal.</p>
@@ -256,10 +266,10 @@
 
         <button id="btnTrackSearch" class="btn-primary" style="margin-top:10px;">🔍 Lacak (tanggal/jam/tujuan)</button>
 
-        <label class="field-label" style="margin-top:12px;">TARGET HASIL ACAK</label>
-        <input id="txtSpxTarget" type="number" class="field-input" min="1" max="50" value="1" title="Berhenti setelah N hasil">
-        <p class="field-hint">1-50. Dipakai tombol 🎲 Cari Acak: nomor diacak, berhenti setelah N hasil.</p>
-        <button id="btnSpxRandom" class="btn-secondary" style="margin-top:8px;">🎲 Cari Acak</button>
+        <label class="field-label" style="margin-top:12px;">TARGET HASIL</label>
+        <input id="txtSpxTarget" type="number" class="field-input" min="1" max="100" value="20" title="Berhenti setelah N hasil">
+        <p class="field-hint" id="targetHint">1-100. Pencarian berhenti setelah jumlah hasil ini tercapai.</p>
+        <button id="btnSpxRandom" class="btn-secondary hidden" style="margin-top:8px;">🎲 Cari Acak</button>
         <button id="btnPause" class="btn-primary hidden" style="margin-top:6px;">⏸ Pause</button>
         <div class="btn-row hidden" id="btnScanRow">
           <button id="btnStop" class="btn-secondary">⏹ Stop</button>
@@ -310,7 +320,7 @@
 
     <div class="results-scroll" id="resultsScroll">
       <div id="icResults"></div>
-      <div id="txtNoResults" class="no-results">Belum ada hasil. Lacak nomor resi SPX, atau isi tanggal/jam/tujuan lalu klik "🔍 Lacak" untuk scan rentang nomor.</div>
+      <div id="txtNoResults" class="no-results">Belum ada hasil. Isi TANGGAL/JAM (opsional KOTA dan TARGET HASIL) lalu klik "🔍 Lacak", atau isi NOMOR RESI lalu klik "Lacak Resi".</div>
     </div>
   </main>
 
@@ -360,7 +370,7 @@
   </div>
 </div>
 
-<script type="module" src="app.js?v=20261206051947"></script>
+<script type="module" src="app.js?v=20261206090440"></script>
 <script>
   // Unregister semua service worker yang aktif — SW bikin loop refresh
   if ('serviceWorker' in navigator) {
