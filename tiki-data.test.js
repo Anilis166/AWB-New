@@ -93,10 +93,16 @@ test("tikiWindow: jam 12:00-15:00 → 11:55-15:05 WIB", () => {
   assert.equal(window.end, Date.parse("2026-11-20T15:05:59+07:00"));
 });
 
+test("tikiWindow: hari ini tanpa jam tidak menyeberang ke hari sebelumnya", () => {
+  const window = tikiWindow("2026-11-20", null);
+  assert.equal(window.start, Date.parse("2026-11-20T00:00:00+07:00"));
+  assert.equal(window.end, Date.parse("2026-11-20T23:59:59+07:00"));
+});
+
 test("tikiWindow: bulan penuh & tanggal tidak valid", () => {
   const window = tikiWindow("2026-11", null);
-  assert.equal(window.start, Date.parse("2026-10-31T23:55:00+07:00"));
-  assert.equal(window.end, Date.parse("2026-11-30T23:59:59+07:00") + 5 * 60_000);
+  assert.equal(window.start, Date.parse("2026-11-01T00:00:00+07:00"));
+  assert.equal(window.end, Date.parse("2026-11-30T23:59:59+07:00"));
   assert.equal(tikiWindow("2026-13", null), null);
   assert.equal(tikiWindow("20-11-20", null), null);
 });

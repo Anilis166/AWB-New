@@ -255,10 +255,14 @@ export function tikiWindow(date, timeRange) {
     return null;
   }
 
+  // Toleransi ±5 menit TIDAK boleh menyeberang batas hari/bulan: pencarian
+  // "2026-11-20" tidak boleh menampilkan resi cetak 2026-11-19 23:55.
   const toleranceMs = TIME_TOLERANCE_MIN * 60_000;
+  const boundaryStart = dayMatch ? Date.parse(`${value}T00:00:00+07:00`) : startMs;
+  const boundaryEnd = dayMatch ? Date.parse(`${value}T23:59:59+07:00`) : endMs;
   return {
-    start: startMs - toleranceMs,
-    end: endMs + toleranceMs,
+    start: Math.max(startMs - toleranceMs, boundaryStart),
+    end: Math.min(endMs + toleranceMs, boundaryEnd),
     startMs,
     endMs,
     toleranceMinutes: TIME_TOLERANCE_MIN,
