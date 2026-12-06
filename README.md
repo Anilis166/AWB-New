@@ -45,6 +45,8 @@ Karena itu, saat **RENTANG NOMOR** kosong, **🔍 Lacak** memanggil `/api/spx-ba
 
 Kalau tidak ada blok untuk bulan itu, aplikasi menulis "SPX belum punya resi cetak bulan …" — artinya batch itu memang belum terbit di SPX, bukan filter yang salah. Tidak ada setting yang perlu diubah saat batch baru terbit: begitu SPX punya blok Desember, pencarian tanggal Desember otomatis menemukannya.
 
+`scripts/check-spx-batch.mjs` memantau batch bulan berjalan (dipakai cron tiap 30 menit, lewat `~/.hermes/scripts/spx-batch-watch.sh`): cetak pesan hanya kalau batch sudah terbit, simpan penanda di `~/.hermes/state/spx-batch-watch.json` supaya tidak mengulang, dan diam total kalau belum ada atau API sedang menolak. Test manual: `node scripts/check-spx-batch.mjs 2026-11` (mencetak pesan kalau batch bulan itu ada dan belum pernah dilaporkan; diam kalau tidak ada) atau `SPX_FORCE=1 node scripts/check-spx-batch.mjs 2026-11` (paksa cetak).
+
 Selama scan/pencarian berjalan ada tombol **⏸ Pause** (berubah jadi **▶ Lanjut**) dan **⏹ Stop**. Jeda menghentikan pengambilan potongan berikutnya tanpa menghapus hasil yang sudah muncul; Stop juga tidak mengosongkan layar — hasil terakhir tetap ditampilkan supaya bisa dibaca atau diekspor. Tombol **↻ Reset** tetap menghapus semuanya.
 
 Catatan hasil:
