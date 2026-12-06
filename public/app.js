@@ -11,7 +11,7 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261206034059";
+import { getGuestUser } from "./guest.js?v=20261206044205";
 import {
   buildSpxResult,
   buildSpxScanJobs,
@@ -26,7 +26,7 @@ import {
   parseSpxAwbList,
   parseSpxSerialRanges,
   SPX_PREFIXES,
-} from "./spx-data.js?v=20261206034059";
+} from "./spx-data.js?v=20261206044205";
 
 // ── Constants ──
 const PREFIX = "0046";
@@ -456,6 +456,51 @@ async function fetchSpxBatches(query) {
 function spxAnchorPrefix() {
   const numbers = knownSpxPrefixes().map((prefix) => Number(prefix)).filter(Number.isFinite);
   return String(Math.max(69999, ...numbers)).padStart(6, "0");
+}
+
+// ── Cache crawler (gaya AWB-siCepat) ────────────────────
+// Crawler memindai terus di latar dan menyimpan SEMUA checkpoint per tanggal,
+// jadi pencarian tanggal/jam bisa langsung dibaca (instan) tanpa menunggu scan.
+async function fetchSpxFeed(query) {
+  const params = new URLSearchParams(query);
+  const response = await fetch(`/api/spx-feed?${params}`);
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error(`HTTP ${response.status}`);
+  }
+  if (!response.ok || !payload?.ok) throw new Error(payload?.error || `HTTP ${response.status}`);
+  return payload;
+}
+
+function feedRowToResult(row) {
+  const [createdDate, createdTime] = row.cetak ? String(row.cetak).split(" ") : ["-", "-"];
+  return {
+    awb: row.awb,
+    status: row.status || "-",
+    statusRaw: "",
+    trackingNote: row.status || "",
+    receiver: "-",
+    createdDate: createdDate || "-",
+    createdTime: createdTime || "-",
+    createdStatus: "",
+    destination: row.tujuan || "-",
+    destinationAddress: row.tujuanAlamat || "-",
+    destinationArea: "",
+    orderId: "",
+    lastUpdate: row.terakhir || "-",
+    jam: row.jam?.[0] || "-",
+    tanggal: row.matchTanggal || "-",
+    matchDate: row.matchTanggal || "",
+    matchTime: row.jam?.[0] || "",
+    matchStatus: row.jenis === "cetak" ? "Cetak resi" : "Gerakan",
+    matchNote: "",
+    matchLocation: "",
+    history: [],
+    courier: "SPX",
+    fromCache: true,
+  };
 }
 
 // Hasil deteksi batch di-cache 10 menit per bulan supaya pencarian berulang
@@ -1035,6 +1080,34 @@ async function btnTrackSearchClick() {
       const month = tgl.slice(0, 7);
       const targetInput = document.getElementById("txtSpxTarget");
       const target = Math.min(50, Math.max(1, Number.parseInt(targetInput?.value, 10) || 1));
+
+      // Langkah 1 — cache crawler (instan, semua checkpoint, toleransi ±2 menit
+      // seperti tool SiCepat). Ini yang bikin hasil muncul tanpa menunggu scan.
+      log(`Rentang kosong → membaca cache crawler untuk ${tgl}${jam ? ` ${jam}` : ""}…`, "info");
+      try {
+        const feed = await fetchSpxFeed({ date: tgl, time: jam, kota, limit: 300 });
+        if (feed?.rows?.length) {
+          results = feed.rows.map(feedRowToResult);
+          renderResultsNow();
+          for (const row of feed.rows.slice(0, 25)) {
+            log(`✓ ${row.awb} — ${row.matchTanggal} ${row.jam[0]} (${row.jenis}) — ${row.status} — ${row.tujuan}`, "success");
+          }
+          const meta = feed.meta || {};
+          const lastRun = meta.lastRun ? new Date(meta.lastRun).toLocaleString("id-ID") : "-";
+          log(
+            `Dari cache crawler: ${feed.count} hasil${feed.truncated ? ` (ditampilkan ${feed.rows.length})` : ""}. Crawler terakhir ${lastRun} · ${Number(meta.scanned || 0).toLocaleString("id-ID")} nomor dipindai · ${Number(meta.rows || 0).toLocaleString("id-ID")} baris cache.`,
+            "system",
+          );
+          return;
+        }
+        log(
+          `Cache crawler belum punya hasil untuk ${tgl}${jam ? ` ${jam}` : ""}${kota ? ` / ${kota}` : ""}. Lanjut mencari batch + scan langsung (cocok jam cetak).`,
+          "warning",
+        );
+      } catch (error) {
+        log(`Cache crawler tidak bisa dibaca: ${error.message}. Lanjut scan langsung.`, "warning");
+      }
+
       let found = cachedSpxBatches(month);
       if (found) {
         log(`Batch ${month} (cache): prefix ${(found.prefixes || []).join(", ") || "tidak ada"}.`, "system");

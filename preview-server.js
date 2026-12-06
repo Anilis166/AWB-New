@@ -4,6 +4,7 @@ import path from "node:path";
 import spxScanHandler from "./api/spx-scan.js";
 import spxTrackHandler from "./api/spx-track.js";
 import spxBatchesHandler from "./api/spx-batches.js";
+import spxFeedHandler from "./api/spx-feed.js";
 
 const port = Number(process.env.PORT || 8001);
 const publicDir = path.resolve("public");
@@ -66,6 +67,9 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === "/api/spx-batches") {
     return runHandler(spxBatchesHandler, req, res, url);
+  }
+  if (url.pathname === "/api/spx-feed") {
+    return runHandler(spxFeedHandler, req, res, url);
   }
 
   const requested = url.pathname === "/" ? "/index.html" : url.pathname;

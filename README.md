@@ -45,6 +45,14 @@ Karena itu, saat **RENTANG NOMOR** kosong, **🔍 Lacak** memanggil `/api/spx-ba
 
 Kalau tidak ada blok untuk bulan itu, aplikasi menulis "SPX belum punya resi cetak bulan …" — artinya batch itu memang belum terbit di SPX, bukan filter yang salah. Tidak ada setting yang perlu diubah saat batch baru terbit: begitu SPX punya blok Desember, pencarian tanggal Desember otomatis menemukannya.
 
+### Cache crawler (mode SiCepat)
+
+Selain scan langsung, repo ini punya crawler yang meniru arsitektur AWB-siCepat: `scripts/spx-crawler.mjs` memindai blok SPX terus-menerus di latar (dijalankan cron tiap 5 menit lewat `~/.hermes/scripts/spx-crawler.sh`, lock mencegah tumpang tindih), lalu menyimpan SEMUA checkpoint per tanggal ke Upstash Redis (`spx:day:YYYY-MM-DD`, TTL 14 hari) plus status crawler di `spx:meta`.
+
+Saat TANGGAL/JAM diisi dan RENTANG kosong, aplikasi membaca `/api/spx-feed` lebih dulu — jadi hasil muncul ±0,5 detik tanpa menunggu scan. Aturan cocok di mode cache mengikuti tool SiCepat: semua checkpoint pada tanggal itu, toleransi ±2 menit. Kartu menampilkan **AWAL CETAK RESI** (waktu cetak asli) dan **TGL. COCOK / JAM COCOK** dengan **STATUS SAAT COCOK** = `Cetak resi` atau `Gerakan`, jadi jelas mana jam cetak dan mana jam gerakan. Kalau cache belum punya hasil, aplikasi lanjut ke pencarian batch + scan langsung (cocok jam cetak saja).
+
+Catatan operasional: crawler jalan di host Hermes (cron), jadi progresnya hanya maju saat host hidup. Upstash dipakai bersama project SiCepat; URL/token bisa diganti lewat env `UPSTASH_URL` / `UPSTASH_TOKEN` (default ada di `api/spx-feed.js` dan `scripts/spx-crawler.mjs`). Tes manual: `SPX_CRAWL_SERIALS=200 SPX_CRAWL_VERBOSE=1 node scripts/spx-crawler.mjs`, lalu `curl '/api/spx-feed?date=2026-12-05'`.
+
 `scripts/check-spx-batch.mjs` memantau batch bulan berjalan (dipakai cron tiap 30 menit, lewat `~/.hermes/scripts/spx-batch-watch.sh`): cetak pesan hanya kalau batch sudah terbit, simpan penanda di `~/.hermes/state/spx-batch-watch.json` supaya tidak mengulang, dan diam total kalau belum ada atau API sedang menolak. Test manual: `node scripts/check-spx-batch.mjs 2026-11` (mencetak pesan kalau batch bulan itu ada dan belum pernah dilaporkan; diam kalau tidak ada) atau `SPX_FORCE=1 node scripts/check-spx-batch.mjs 2026-11` (paksa cetak).
 
 Selama scan/pencarian berjalan ada tombol **⏸ Pause** (berubah jadi **▶ Lanjut**) dan **⏹ Stop**. Jeda menghentikan pengambilan potongan berikutnya tanpa menghapus hasil yang sudah muncul; Stop juga tidak mengosongkan layar — hasil terakhir tetap ditampilkan supaya bisa dibaca atau diekspor. Tombol **↻ Reset** tetap menghapus semuanya.
@@ -66,6 +74,7 @@ Catatan hasil:
 | `/api/spx-track?awb=...` | `spx.co.id/shipment/order/open/order/get_order_info?spx_tn=...` | Detail satu resi: status Indonesia, riwayat checkpoint, hub + alamat tujuan, nomor pesanan. `retcode 2` → HTTP 404. |
 | `/api/spx-scan?prefix=&from=&to=&date=&time=` | `spx.co.id/api/v2/fleet_order/tracking/search` (signature SHA-256) | Scan rentang serial untuk mencocokkan tanggal/jam. Maks 800 nomor per panggilan; klien memecah rentang dan melanjutkan dari `nextFrom`. Concurrency 8 (dari 4) ±2x lebih cepat dengan throttle hampir nol. |
 | `/api/spx-batches?month=2026-11&anchor=069999` | `get_order_info` (beberapa nomor contoh per blok) | Deteksi batch/prefix untuk satu bulan: `{ prefixes, newest, samples, complete }`. ±15 blok dicicipi per panggilan (±5 detik). |
+| `/api/spx-feed?date=2026-12-05&time=12:00-15:00&kota=` | Upstash Redis (`spx:day:*` hasil crawler) | Baca cache crawler: semua checkpoint tanggal itu, toleransi ±2 menit, `jenis` = `cetak`/`gerakan`. Instan (±0,5 detik). |
 
 Scan memakai endpoint ringan untuk menyaring tanggal/jam, lalu hanya kandidat yang cocok diambil detailnya lewat `/api/spx-track` — supaya pemindaian ribuan nomor tetap cepat dan hemat bandwidth.
 
