@@ -4,7 +4,8 @@
   "outputDirectory": "public",
   "functions": {
     "api/spx-scan.js": { "maxDuration": 60 },
-    "api/spx-track.js": { "maxDuration": 30 }
+    "api/spx-track.js": { "maxDuration": 30 },
+    "api/spx-batches.js": { "maxDuration": 60 }
   },
   "headers": [
     {

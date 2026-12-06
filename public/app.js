@@ -11,7 +11,7 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261206022945";
+import { getGuestUser } from "./guest.js?v=20261206034059";
 import {
   buildSpxResult,
   buildSpxScanJobs,
@@ -26,7 +26,7 @@ import {
   parseSpxAwbList,
   parseSpxSerialRanges,
   SPX_PREFIXES,
-} from "./spx-data.js?v=20261206022945";
+} from "./spx-data.js?v=20261206034059";
 
 // ── Constants ──
 const PREFIX = "0046";
@@ -434,6 +434,59 @@ function knownSpxPrefixes() {
   }
   const learned = Array.isArray(stored) ? stored : [];
   return [...new Set([...learned, ...SPX_PREFIXES])].filter((prefix) => /^\d{6}$/.test(prefix));
+}
+
+// ── Deteksi batch (prefix) otomatis ─────────────────────
+// Prefix SPX adalah blok 100.000 nomor yang terisi satu bulan cetak, dan blok
+// baru muncul di atas blok lama. Jadi user cukup mengisi TANGGAL/JAM: server
+// mengetes beberapa nomor per blok untuk menemukan batch bulan itu.
+async function fetchSpxBatches(query) {
+  const params = new URLSearchParams(query);
+  const response = await fetch(`/api/spx-batches?${params}`);
+  let payload = null;
+  try {
+    payload = await response.json();
+  } catch {
+    throw new Error(`HTTP ${response.status}`);
+  }
+  if (!response.ok || !payload?.ok) throw new Error(payload?.error || `HTTP ${response.status}`);
+  return payload;
+}
+
+function spxAnchorPrefix() {
+  const numbers = knownSpxPrefixes().map((prefix) => Number(prefix)).filter(Number.isFinite);
+  return String(Math.max(69999, ...numbers)).padStart(6, "0");
+}
+
+// Hasil deteksi batch di-cache 10 menit per bulan supaya pencarian berulang
+// tidak mengetes blok lagi; begitu SPX menerbitkan batch baru, cache
+// kedaluwarsa sendiri.
+const SPX_BATCH_STORE = "awb_spx_batches";
+const SPX_BATCH_TTL_MS = 10 * 60 * 1000;
+
+function readSpxBatchCache() {
+  try {
+    const cached = JSON.parse(localStorage.getItem(SPX_BATCH_STORE) || "{}");
+    return cached && typeof cached === "object" ? cached : {};
+  } catch {
+    return {};
+  }
+}
+
+function cachedSpxBatches(month) {
+  const cached = readSpxBatchCache()[month];
+  if (cached && Date.now() - Number(cached.ts || 0) < SPX_BATCH_TTL_MS) return cached.data || null;
+  return null;
+}
+
+function saveSpxBatches(month, data) {
+  try {
+    const cached = readSpxBatchCache();
+    cached[month] = { ts: Date.now(), data };
+    localStorage.setItem(SPX_BATCH_STORE, JSON.stringify(cached));
+  } catch {
+    // localStorage penuh/diblokir — abaikan
+  }
 }
 
 async function trackSpxBatch(awbList) {
@@ -975,15 +1028,54 @@ async function btnTrackSearchClick() {
       return;
     }
     if (!ranges || ranges.length === 0) {
-      // Tanpa rentang tidak ada yang bisa dipindai. Nomor SPX tidak urut
-      // waktu (satu blok prefix berisi tanggal cetak acak ±100.000 nomor),
-      // jadi scan acak seluruh prefix = ±500.000 nomor (±12 jam) dan hampir
-      // pasti tidak selesai. Tombol ini minta rentang; scan acak tetap ada
-      // di tombol 🎲 Cari Acak.
+      // User tidak perlu tahu prefix. Prefix adalah blok 100.000 nomor yang
+      // terisi satu bulan cetak, jadi batch bulan TANGGAL dicari otomatis:
+      // server mencicipi beberapa blok per keluarga prefix (06xxxx = 2026,
+      // 05xxxx = 2025) dan mengembalikan blok yang bulannya cocok.
+      const month = tgl.slice(0, 7);
+      const targetInput = document.getElementById("txtSpxTarget");
+      const target = Math.min(50, Math.max(1, Number.parseInt(targetInput?.value, 10) || 1));
+      let found = cachedSpxBatches(month);
+      if (found) {
+        log(`Batch ${month} (cache): prefix ${(found.prefixes || []).join(", ") || "tidak ada"}.`, "system");
+      } else {
+        log(`Rentang kosong → mencari batch resi ${month} otomatis…`, "info");
+        try {
+          found = await fetchSpxBatches({ month, anchor: spxAnchorPrefix() });
+        } catch (error) {
+          log(`Gagal mencari batch resi: ${error.message}. Coba lagi, atau isi RENTANG NOMOR kalau tahu prefix-nya.`, "warning");
+          return;
+        }
+        saveSpxBatches(month, found);
+      }
+      const newest = found?.newest;
+      if (newest?.prefix) {
+        log(
+          `Batch terbaru: ${newest.month} (prefix ${newest.prefix}; contoh cetak ${newest.date} ${newest.time}).`,
+          "system",
+        );
+      }
+      const prefixes = found?.prefixes || [];
+      if (prefixes.length === 0) {
+        if (found && found.complete === false) {
+          log(
+            `Belum bisa memastikan batch ${month}: SPX menolak sebagian pemeriksaan. Coba lagi sebentar lagi.`,
+            "warning",
+          );
+          return;
+        }
+        log(
+          `SPX belum punya resi cetak bulan ${month}. Batch terbaru yang ada: ${newest?.month || "tidak diketahui"}. Coba lagi nanti — begitu SPX menerbitkan batch ${month}, pencarian ini langsung menemukannya sendiri.`,
+          "warning",
+        );
+        return;
+      }
+      ranges = prefixes.map((prefix) => ({ prefix, from: 0, to: 99999 }));
       log(
-        "Isi RENTANG NOMOR SPX dulu (contoh: 065212:64000-66000). Tanpa rentang tidak ada yang dipindai: satu prefix berisi ±100.000 nomor, jadi scan acak semua prefix bisa ±500.000 nomor (±12 jam). Butuh contoh cepat? Pakai 🎲 Cari Acak — tombol itu memakai resi di NOMOR RESI sebagai jangkar ±1.000 nomor.",
-        "warning",
+        `Batch ${month} ditemukan: prefix ${prefixes.join(", ")} → memindai acak sampai ${target} hasil (⏹ Stop kapan saja).`,
+        "info",
       );
+      await trackSpxScan(tgl, timeRange, kota, ranges, { random: true, target });
       return;
     }
     const total = countSpxSerials(ranges);
