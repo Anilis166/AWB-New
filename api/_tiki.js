@@ -23,7 +23,7 @@ const TIKI_SECRET =
   process.env.TIKI_JWT_SECRET ||
   "xMhdbrzkML2Scqu4K5CiUf7xwxQNH6PzttZqJeniTiONlh6xPvEToT1GMj6Dlyb19qhbMDZSX08NyBNXIEGLan1QGhcDtFTE0jk1";
 
-const TIME_TOLERANCE_MIN = 5;
+const TIME_TOLERANCE_MIN = 2;
 // Kuota TIKI: header x-ratelimit-limit = 2000 per window. Kalau habis, API
 // tetap membalas HTTP 200 dengan response: [] — PERSIS seperti nomor yang belum
 // terpakai. Karena itu sisa kuota dilacak dan pemindaian berhenti sebelum habis;
@@ -255,7 +255,7 @@ export function tikiWindow(date, timeRange) {
     return null;
   }
 
-  // Toleransi ±5 menit TIDAK boleh menyeberang batas hari/bulan: pencarian
+  // Toleransi ±2 menit TIDAK boleh menyeberang batas hari/bulan: pencarian
   // "2026-11-20" tidak boleh menampilkan resi cetak 2026-11-19 23:55.
   const toleranceMs = TIME_TOLERANCE_MIN * 60_000;
   const boundaryStart = dayMatch ? Date.parse(`${value}T00:00:00+07:00`) : startMs;

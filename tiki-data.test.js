@@ -74,7 +74,7 @@ test("isFreshTiki hanya true kalau seluruh riwayat data entry (MDE)", () => {
   assert.equal(isFreshTiki({ history: [] }), false);
 });
 
-test("matchTikiPrint memakai sys_created_on + toleransi 5 menit", () => {
+test("matchTikiPrint memakai sys_created_on + toleransi yang diberikan", () => {
   const item = { ...SAMPLE, sys_created_on: "2026-11-20 11:55:30" };
   assert.ok(matchTikiPrint(item, "2026-11-20", { start: 12 * 60, end: 15 * 60 }, 5));
   assert.equal(matchTikiPrint(item, "2026-11-20", { start: 12 * 60, end: 15 * 60 }, 4), null);
@@ -87,10 +87,10 @@ test("humanizeTikiStatus menerjemahkan kode status", () => {
   assert.equal(humanizeTikiStatus("XYZ 99"), "XYZ 99");
 });
 
-test("tikiWindow: jam 12:00-15:00 → 11:55-15:05 WIB", () => {
+test("tikiWindow: jam 12:00-15:00 → 11:58-15:02 WIB", () => {
   const window = tikiWindow("2026-11-20", { start: 12 * 60, end: 15 * 60 });
-  assert.equal(window.start, Date.parse("2026-11-20T11:55:00+07:00"));
-  assert.equal(window.end, Date.parse("2026-11-20T15:05:59+07:00"));
+  assert.equal(window.start, Date.parse("2026-11-20T11:58:00+07:00"));
+  assert.equal(window.end, Date.parse("2026-11-20T15:02:59+07:00"));
 });
 
 test("tikiWindow: hari ini tanpa jam tidak menyeberang ke hari sebelumnya", () => {

@@ -42,7 +42,7 @@ Buka `http://localhost:8001` (bisa diganti `PORT=8002`). `preview-server.js` mel
 Catatan hasil:
 
 - **AWAL CETAK RESI** = `sys_created_on` (waktu data entry resi dibuat).
-- Pencarian tanggal/jam **hanya mencocokkan jam cetak**, toleransi ±5 menit —
+- Pencarian tanggal/jam **hanya mencocokkan jam cetak**, toleransi ±2 menit —
   checkpoint gerakan tidak pernah dianggap waktu cetak.
 - **TUJUAN / ALAMAT TUJUAN** berasal dari `destination_city_name` + `consignee_address`.
   TIKI hanya memberi **provinsi**, bukan kecamatan, jadi filter kota bersifat
