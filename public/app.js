@@ -11,7 +11,7 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261206044205";
+import { getGuestUser } from "./guest.js?v=20261206051140";
 import {
   buildSpxResult,
   buildSpxScanJobs,
@@ -26,7 +26,7 @@ import {
   parseSpxAwbList,
   parseSpxSerialRanges,
   SPX_PREFIXES,
-} from "./spx-data.js?v=20261206044205";
+} from "./spx-data.js?v=20261206051140";
 
 // ── Constants ──
 const PREFIX = "0046";
@@ -743,6 +743,7 @@ function matchSpxByMode(records, targetDate, timeRange, tolerance = 5) {
 async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
   const randomMode = options.random === true;
   const target = Math.max(0, Number(options.target) || 0);
+  const keepExisting = options.keep === true;
   setButtonsDisabled(true);
   document.getElementById("btnStop").classList.remove("hidden");
   const controller = new AbortController();
@@ -757,7 +758,12 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
     },
   };
 
-  results = [];
+  const carried = keepExisting ? results.slice() : [];
+  if (carried.length > 0) {
+    log(`Melanjutkan dari ${carried.length} hasil cache — scan hanya menambah hasil baru.`, "info");
+  } else {
+    results = [];
+  }
   startTime = Date.now();
   renderResultsNow();
   const total = countSpxSerials(ranges);
@@ -773,7 +779,7 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
   let found = 0;
   let failed = 0;
   let skippedFresh = 0;
-  const seen = new Set();
+  const seen = new Set(carried.map((item) => normalizeResi(item.awb)));
 
   const runChunk = async (prefix, from, to) => {
     const query = new URLSearchParams({
@@ -879,7 +885,7 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
           renderResults();
           log(`✓ ${match.awb} — ${matchedDate} ${matchedTime} — ${result.status} — ${result.destination}`, "success");
 
-          if (target > 0 && results.length >= target) {
+          if (target > 0 && results.length - carried.length >= target) {
             reachedTarget = true;
             break;
           }
@@ -887,7 +893,7 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
 
         updateStats(new Date(Date.now() - startTime), scanned);
         const progressPct = total ? ((scanned / total) * 100).toFixed(1) : "0";
-        log(`Scan ${job.prefix} ${job.from}-${job.to} | ${scanned.toLocaleString("id-ID")}/${total.toLocaleString("id-ID")} (${progressPct}%) | valid=${found} | cocok=${results.length}${skippedFresh ? ` | dilewati=${skippedFresh}` : ""}${failed ? ` | gagal=${failed}` : ""}`, "info");
+        log(`Scan ${job.prefix} ${job.from}-${job.to} | ${scanned.toLocaleString("id-ID")}/${total.toLocaleString("id-ID")} (${progressPct}%) | valid=${found} | baru=${results.length - carried.length}${carried.length ? ` (total ${results.length})` : ""}${skippedFresh ? ` | dilewati=${skippedFresh}` : ""}${failed ? ` | gagal=${failed}` : ""}`, "info");
       } catch (error) {
         if (cts.cancelled) return;
         failed++;
@@ -901,13 +907,13 @@ async function trackSpxScan(targetDate, timeRange, kota, ranges, options = {}) {
     renderResultsNow();
     updateStats(new Date(Date.now() - startTime), scanned);
     if (reachedTarget) {
-      log(`Target tercapai: ${results.length} hasil. Scan dihentikan lebih awal (${scanned.toLocaleString("id-ID")} nomor dipindai${skippedFresh ? `, ${skippedFresh} dilewati karena sudah bergerak` : ""}).`, "success");
+      log(`Target tercapai: ${results.length - carried.length} hasil baru${carried.length ? ` (total ${results.length} dengan cache)` : ""}. Scan dihentikan lebih awal (${scanned.toLocaleString("id-ID")} nomor dipindai${skippedFresh ? `, ${skippedFresh} dilewati karena sudah bergerak` : ""}).`, "success");
     } else if (cts.cancelled) {
-      log(`Scan SPX dihentikan. Dipindai ${scanned.toLocaleString("id-ID")}, cocok ${results.length}${skippedFresh ? `, dilewati ${skippedFresh}` : ""}.`, "warning");
+      log(`Scan SPX dihentikan. Dipindai ${scanned.toLocaleString("id-ID")}, hasil baru ${results.length - carried.length}${carried.length ? ` (total ${results.length})` : ""}${skippedFresh ? `, dilewati ${skippedFresh}` : ""}.`, "warning");
     } else if (target > 0 && results.length < target) {
       log(`Rentang habis sebelum target (${results.length}/${target}). Dipindai ${scanned.toLocaleString("id-ID")}, valid ${found}${skippedFresh ? `, dilewati ${skippedFresh} (sudah bergerak)` : ""}${failed ? `, gagal ${failed}` : ""}.`, "warning");
     } else {
-      log(`Scan SPX selesai. Dipindai ${scanned.toLocaleString("id-ID")}, valid ${found}, cocok ${results.length}${skippedFresh ? `, dilewati ${skippedFresh} (sudah bergerak)` : ""}${failed ? `, gagal ${failed}` : ""}.`, "success");
+      log(`Scan SPX selesai. Dipindai ${scanned.toLocaleString("id-ID")}, valid ${found}, hasil baru ${results.length - carried.length}${carried.length ? ` (total ${results.length})` : ""}${skippedFresh ? `, dilewati ${skippedFresh} (sudah bergerak)` : ""}${failed ? `, gagal ${failed}` : ""}.`, "success");
     }
   } finally {
     cts = null;
@@ -1040,6 +1046,58 @@ async function btnTrackClick() {
   cts = null;
 }
 
+// Baca cache crawler. Return true kalau layar sudah diisi (ada hasil, atau ada
+// penjelasan yang jelas), false kalau pencarian harus lanjut scan langsung.
+async function trySpxFeed(tgl, jam, kota) {
+  log(`Membaca cache crawler untuk ${tgl}${jam ? ` ${jam}` : ""}${kota ? ` / ${kota}` : ""}…`, "info");
+  let feed;
+  try {
+    feed = await fetchSpxFeed({ date: tgl, time: jam, kota, limit: 300 });
+  } catch (error) {
+    log(`Cache crawler tidak bisa dibaca: ${error.message}. Lanjut scan langsung.`, "warning");
+    return 0;
+  }
+
+  const meta = feed.meta || {};
+  const lastRun = meta.lastRun ? new Date(meta.lastRun).toLocaleString("id-ID") : "-";
+  const progress = `Crawler terakhir ${lastRun} · ${Number(meta.scanned || 0).toLocaleString("id-ID")} nomor dipindai · ${Number(meta.rows || 0).toLocaleString("id-ID")} baris cache`;
+
+  if (feed.rows?.length) {
+    results = feed.rows.map(feedRowToResult);
+    renderResultsNow();
+    for (const row of feed.rows.slice(0, 25)) {
+      log(`✓ ${row.awb} — ${row.matchTanggal} ${row.jam[0]} (${row.jenis}) — ${row.status} — ${row.tujuan}`, "success");
+    }
+    log(
+      `Dari cache crawler: ${feed.count} hasil${feed.truncated ? ` (ditampilkan ${feed.rows.length})` : ""}. ${progress}.`,
+      "system",
+    );
+    return feed.count;
+  }
+
+  // Kosong untuk jam itu: bedakan "harinya kosong" vs "jamnya belum tersapu".
+  try {
+    const wholeDay = await fetchSpxFeed({ date: tgl, kota, limit: 500 });
+    if (wholeDay.count > 0) {
+      const hours = [...new Set((wholeDay.rows || []).flatMap((row) => row.jam || []))].sort();
+      const shown = hours.slice(0, 16).join(", ");
+      log(
+        `Cache punya ${wholeDay.count} hasil di ${tgl}, tapi tidak ada di jam "${jam}". Jam yang sudah tersapu: ${shown}${hours.length > 16 ? `, +${hours.length - 16} jam lain` : ""}. ${progress}.`,
+        "warning",
+      );
+      return -1;
+    }
+  } catch {
+    // abaikan — pesan di bawah tetap dipakai
+  }
+
+  log(
+    `Cache belum punya hasil untuk ${tgl}${kota ? ` / ${kota}` : ""} (crawler baru menyapu sebagian blok). ${progress}. Lanjut mencari batch + scan langsung (cocok jam cetak).`,
+    "warning",
+  );
+  return 0;
+}
+
 // ═══════════════════════════════════════════════════════
 // MODE 2: SEARCH BY DATE/TIME/CITY (BtnTrackSearch)
 // ═══════════════════════════════════════════════════════
@@ -1064,15 +1122,23 @@ async function btnTrackSearchClick() {
       return;
     }
 
-    // Kolom resi kosong → scan rentang nomor (cara kerja tool desktop).
-    let ranges;
+    let ranges = null;
     try {
       ranges = spxScanRangesFromInput();
     } catch (error) {
       log(`Rentang SPX tidak valid: ${error.message}`, "error");
       return;
     }
-    if (!ranges || ranges.length === 0) {
+    const hasRange = Boolean(ranges && ranges.length > 0);
+
+    // Cache crawler SELALU dicoba dulu (instan, ±1 detik) — termasuk kalau
+    // RENTANG NOMOR diisi, karena cache tidak butuh scan sama sekali. Hasil
+    // cache tampil dulu; scan langsung hanya menambah kalau RENTANG diisi.
+    const cachedRows = await trySpxFeed(tgl, jam, kota);
+    if (cachedRows === -1) return;
+    if (cachedRows > 0 && !hasRange) return;
+
+    if (!hasRange) {
       // User tidak perlu tahu prefix. Prefix adalah blok 100.000 nomor yang
       // terisi satu bulan cetak, jadi batch bulan TANGGAL dicari otomatis:
       // server mencicipi beberapa blok per keluarga prefix (06xxxx = 2026,
@@ -1080,33 +1146,6 @@ async function btnTrackSearchClick() {
       const month = tgl.slice(0, 7);
       const targetInput = document.getElementById("txtSpxTarget");
       const target = Math.min(50, Math.max(1, Number.parseInt(targetInput?.value, 10) || 1));
-
-      // Langkah 1 — cache crawler (instan, semua checkpoint, toleransi ±2 menit
-      // seperti tool SiCepat). Ini yang bikin hasil muncul tanpa menunggu scan.
-      log(`Rentang kosong → membaca cache crawler untuk ${tgl}${jam ? ` ${jam}` : ""}…`, "info");
-      try {
-        const feed = await fetchSpxFeed({ date: tgl, time: jam, kota, limit: 300 });
-        if (feed?.rows?.length) {
-          results = feed.rows.map(feedRowToResult);
-          renderResultsNow();
-          for (const row of feed.rows.slice(0, 25)) {
-            log(`✓ ${row.awb} — ${row.matchTanggal} ${row.jam[0]} (${row.jenis}) — ${row.status} — ${row.tujuan}`, "success");
-          }
-          const meta = feed.meta || {};
-          const lastRun = meta.lastRun ? new Date(meta.lastRun).toLocaleString("id-ID") : "-";
-          log(
-            `Dari cache crawler: ${feed.count} hasil${feed.truncated ? ` (ditampilkan ${feed.rows.length})` : ""}. Crawler terakhir ${lastRun} · ${Number(meta.scanned || 0).toLocaleString("id-ID")} nomor dipindai · ${Number(meta.rows || 0).toLocaleString("id-ID")} baris cache.`,
-            "system",
-          );
-          return;
-        }
-        log(
-          `Cache crawler belum punya hasil untuk ${tgl}${jam ? ` ${jam}` : ""}${kota ? ` / ${kota}` : ""}. Lanjut mencari batch + scan langsung (cocok jam cetak).`,
-          "warning",
-        );
-      } catch (error) {
-        log(`Cache crawler tidak bisa dibaca: ${error.message}. Lanjut scan langsung.`, "warning");
-      }
 
       let found = cachedSpxBatches(month);
       if (found) {
@@ -1148,12 +1187,12 @@ async function btnTrackSearchClick() {
         `Batch ${month} ditemukan: prefix ${prefixes.join(", ")} → memindai acak sampai ${target} hasil (⏹ Stop kapan saja).`,
         "info",
       );
-      await trackSpxScan(tgl, timeRange, kota, ranges, { random: true, target });
+      await trackSpxScan(tgl, timeRange, kota, ranges, { random: true, target, keep: cachedRows > 0 });
       return;
     }
     const total = countSpxSerials(ranges);
     log(`Scan otomatis: ${total.toLocaleString("id-ID")} nomor dari ${ranges.length} rentang.`, "system");
-    await trackSpxScan(tgl, timeRange, kota, ranges);
+    await trackSpxScan(tgl, timeRange, kota, ranges, { keep: cachedRows > 0 });
     return;
   }
 
