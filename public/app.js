@@ -11,7 +11,7 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261205024712";
+import { getGuestUser } from "./guest.js?v=20261206022945";
 import {
   buildSpxResult,
   buildSpxScanJobs,
@@ -26,7 +26,7 @@ import {
   parseSpxAwbList,
   parseSpxSerialRanges,
   SPX_PREFIXES,
-} from "./spx-data.js?v=20261205024712";
+} from "./spx-data.js?v=20261206022945";
 
 // ── Constants ──
 const PREFIX = "0046";
@@ -848,8 +848,9 @@ async function btnSpxRandomClick() {
     return;
   }
   if (!ranges || ranges.length === 0) {
-    ranges = SPX_PREFIXES.map((prefix) => ({ prefix, from: 0, to: 99999 }));
-    log(`Tanpa rentang/prefix: pencarian acak di semua prefix dikenal (${SPX_PREFIXES.join(", ")}).`, "info");
+    const prefixes = knownSpxPrefixes();
+    ranges = prefixes.map((prefix) => ({ prefix, from: 0, to: 99999 }));
+    log(`Tanpa rentang/prefix: pencarian acak di semua prefix dikenal (${prefixes.join(", ")}).`, "info");
   }
 
   log(`=== CARI ACAK: ${target} hasil | ${tgl}${jam ? ` ${jam}` : ""}${kota ? ` | tujuan ${kota}` : ""} ===`, "system");
@@ -974,25 +975,15 @@ async function btnTrackSearchClick() {
       return;
     }
     if (!ranges || ranges.length === 0) {
-      // Tanpa rentang & tanpa resi jangkar: nomor SPX tidak urut waktu
-      // (satu blok bisa berisi tanggal cetak acak), jadi blok tanggal tidak
-      // bisa ditebak dari nomor. Pindai acak lintas prefix dikenal sampai
-      // TARGET HASIL ACAK tercapai atau user menekan Stop.
-      const targetInput = document.getElementById("txtSpxTarget");
-      const target = Math.min(50, Math.max(1, Number.parseInt(targetInput?.value, 10) || 1));
-      const prefixes = knownSpxPrefixes();
-      ranges = prefixes.map((prefix) => ({ prefix, from: 0, to: 99999 }));
+      // Tanpa rentang tidak ada yang bisa dipindai. Nomor SPX tidak urut
+      // waktu (satu blok prefix berisi tanggal cetak acak ±100.000 nomor),
+      // jadi scan acak seluruh prefix = ±500.000 nomor (±12 jam) dan hampir
+      // pasti tidak selesai. Tombol ini minta rentang; scan acak tetap ada
+      // di tombol 🎲 Cari Acak.
       log(
-        `Rentang kosong → scan acak di ${prefixes.length} prefix (${prefixes.join(", ")}). Target ${target} hasil; ubah TARGET HASIL ACAK kalau mau lebih banyak, atau tekan Stop untuk berhenti.`,
-        "info",
+        "Isi RENTANG NOMOR SPX dulu (contoh: 065212:64000-66000). Tanpa rentang tidak ada yang dipindai: satu prefix berisi ±100.000 nomor, jadi scan acak semua prefix bisa ±500.000 nomor (±12 jam). Butuh contoh cepat? Pakai 🎲 Cari Acak — tombol itu memakai resi di NOMOR RESI sebagai jangkar ±1.000 nomor.",
+        "warning",
       );
-      if (prefixes.length === SPX_PREFIXES.length) {
-        log(
-          "Belum ada prefix dari resi yang pernah dicek. Tempel minimal 1 resi dari tanggal itu di NOMOR RESI lalu buka lagi pencariannya, supaya batch prefix resi tersebut ikut dipindai.",
-          "warning",
-        );
-      }
-      await trackSpxScan(tgl, timeRange, kota, ranges, { random: true, target });
       return;
     }
     const total = countSpxSerials(ranges);

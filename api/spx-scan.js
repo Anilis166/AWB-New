@@ -21,7 +21,10 @@ const MAX_RANGE = 800;
 // cepat. Concurrency dijaga rendah + permintaan diberi jeda kecil, dan yang
 // kena throttle dicoba ulang dengan backoff — tanpa ini nomor valid terlewat
 // dan hasil scan jadi tidak konsisten antar-run.
-const CONCURRENCY = Number(process.env.SPX_SCAN_CONCURRENCY || 4);
+// Concurrency 8 = titik aman: 800 nomor turun dari ~19 detik (4) ke ~10
+// detik, throttle hampir nol. Di 12 throttle meledak (564x dalam 800 nomor)
+// dan nomor valid jadi terlewat.
+const CONCURRENCY = Number(process.env.SPX_SCAN_CONCURRENCY || 8);
 const PACE_MS = Number(process.env.SPX_SCAN_PACE_MS || 60);
 const THROTTLE_RETRIES = 4;
 const REQUEST_TIMEOUT_MS = 15000;
