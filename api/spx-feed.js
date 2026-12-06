@@ -5,15 +5,17 @@
 //   → { ok, date, count, meta, rows: [{ awb, cetak, terakhir, status, tujuan,
 //       tujuanAlamat, jam, matchTanggal, jenis }] }
 //
-// Aturan cocok mengikuti tool SiCepat: SEMUA checkpoint pada tanggal itu,
-// toleransi ±2 menit. `jenis` = "cetak" kalau jam cocok itu jam cetak resi,
-// "gerakan" kalau itu checkpoint gerakan — jadi kartu bisa membedakan jelas.
+// Aturan cocok: HANYA waktu CETAK resi (SLSTN Created / Created / Manifested),
+// toleransi ±5 menit seperti scan langsung. Checkpoint gerakan TIDAK pernah
+// dijadikan hasil — user menolak resi cetak 24 Nov muncul untuk pencarian
+// 5 Des hanya karena paketnya bergerak hari itu. `gerakanCocok` dihitung
+// supaya UI bisa menjelaskan bahwa gerakan memang ada tapi bukan waktu cetak.
 
 import { matchDestination } from "../public/helpers.js";
 
 const UPSTASH_URL = process.env.UPSTASH_URL || "https://normal-louse-172843.upstash.io";
 const UPSTASH_TOKEN = process.env.UPSTASH_TOKEN || "gQAAAAAAAqMrAAIgcDE1OWU5Mjc3YmJlZmI0MGZkOTY2YWMxZDUzNGYzZDYyNw";
-const TIME_TOLERANCE_MIN = 2;
+const TIME_TOLERANCE_MIN = 5;
 
 function corsHeaders() {
   return {
@@ -78,6 +80,7 @@ export default async function handler(req, res) {
     const keys = dayKeys(date);
     const bodies = (await redis("MGET", ...keys)) || [];
     const rows = [];
+    let movementCount = 0;
 
     for (let index = 0; index < keys.length; index++) {
       const body = bodies[index];
@@ -92,27 +95,42 @@ export default async function handler(req, res) {
       if (!Array.isArray(list)) continue;
       for (const row of list) {
         const [awb, cetak, terakhir, status, tujuan, alamat, times] = row;
-        const hits = (times || []).filter((time) => {
+        const cetakText = cetak ? String(cetak) : "";
+        const cetakDay = cetakText.slice(0, 10);
+        const cetakTime = cetakText.slice(11, 16);
+        const sameDay = cetakDay === day;
+
+        // Gerakan hanya dihitung untuk penjelasan, tidak pernah jadi hasil.
+        const movementHit = (times || []).some((time) => {
           if (!timeRange) return true;
           const [hour, minute] = String(time).split(":").map(Number);
           const minutes = hour * 60 + minute;
           return minutes + TIME_TOLERANCE_MIN >= timeRange.start && minutes - TIME_TOLERANCE_MIN <= timeRange.end;
         });
-        if (hits.length === 0) continue;
+        if (!sameDay || !cetakTime) {
+          if (movementHit) movementCount++;
+          continue;
+        }
+        if (timeRange) {
+          const [hour, minute] = cetakTime.split(":").map(Number);
+          const minutes = hour * 60 + minute;
+          if (minutes + TIME_TOLERANCE_MIN < timeRange.start || minutes - TIME_TOLERANCE_MIN > timeRange.end) {
+            if (movementHit) movementCount++;
+            continue;
+          }
+        }
         const areaText = [tujuan, alamat].filter(Boolean).join(" ");
         if (kota && !matchDestination(areaText, kota)) continue;
-        const cetakTime = cetak ? String(cetak).slice(11, 16) : "";
-        const isPrint = Boolean(cetak) && String(cetak).slice(0, 10) === day && hits.includes(cetakTime);
         rows.push({
           awb,
-          cetak: cetak || "",
+          cetak: cetakText,
           terakhir: terakhir || "",
           status: status || "",
           tujuan: tujuan || "",
           tujuanAlamat: alamat || "",
           matchTanggal: day,
-          jam: hits.sort(),
-          jenis: isPrint ? "cetak" : "gerakan",
+          jam: [cetakTime],
+          jenis: "cetak",
         });
       }
     }
@@ -133,6 +151,7 @@ export default async function handler(req, res) {
       time: req.query?.time || "",
       tolerance: TIME_TOLERANCE_MIN,
       count: rows.length,
+      gerakanCocok: movementCount,
       truncated: rows.length > limit,
       rows: rows.slice(0, limit),
       meta,

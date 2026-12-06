@@ -11,7 +11,7 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261206051140";
+import { getGuestUser } from "./guest.js?v=20261206051947";
 import {
   buildSpxResult,
   buildSpxScanJobs,
@@ -26,7 +26,7 @@ import {
   parseSpxAwbList,
   parseSpxSerialRanges,
   SPX_PREFIXES,
-} from "./spx-data.js?v=20261206051140";
+} from "./spx-data.js?v=20261206051947";
 
 // ── Constants ──
 const PREFIX = "0046";
@@ -1075,7 +1075,16 @@ async function trySpxFeed(tgl, jam, kota) {
     return feed.count;
   }
 
-  // Kosong untuk jam itu: bedakan "harinya kosong" vs "jamnya belum tersapu".
+  // Kosong untuk jam itu: bedakan "harinya kosong", "cuma ada gerakan", dan
+  // "jamnya belum tersapu".
+  if (feed.gerakanCocok > 0) {
+    log(
+      `Tidak ada resi yang DICETAK pada ${tgl}${jam ? ` jam ${jam}` : ""}. Di cache ada ${feed.gerakanCocok} paket yang hanya bergerak di waktu itu — gerakan tidak dipakai sebagai hasil, jadi tidak ditampilkan. ${progress}.`,
+      "warning",
+    );
+    return -1;
+  }
+
   try {
     const wholeDay = await fetchSpxFeed({ date: tgl, kota, limit: 500 });
     if (wholeDay.count > 0) {
