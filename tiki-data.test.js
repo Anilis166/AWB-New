@@ -3,12 +3,15 @@ import assert from "node:assert/strict";
 
 import {
   buildTikiResult,
+  composeTikiAddress,
   humanizeTikiStatus,
   isFreshTiki,
   matchTikiPrint,
   normalizeTikiResi,
   parseTikiAwbList,
   parseTikiDateTime,
+  resolveTikiArea,
+  tikiAreaText,
   tikiEpoch,
 } from "./public/tiki-data.js";
 import { tikiWindow } from "./api/_tiki.js";
@@ -66,6 +69,40 @@ test("buildTikiResult memetakan field penting ke bentuk kartu", () => {
   // riwayat terbaru dulu
   assert.equal(result.history[0].date, "2021-02-03 10:43");
   assert.equal(result.history.at(-1).date, "2021-02-02 17:19");
+});
+
+test("buildTikiResult menampilkan kecamatan tujuan dari kode tarif", () => {
+  const item = { ...SAMPLE, destination_tariff_code: "TGR62.00" };
+  const result = buildTikiResult(item, { kec: "Pagedangan", kota: "Tangerang", prov: "Banten" });
+  assert.equal(result.destinationKecamatan, "Pagedangan");
+  assert.equal(result.destinationAddress, "Pagedangan, Tangerang, Banten");
+  assert.equal(result.destination, "Tangerang");
+  // nama penerima ikut ke kartu (dipakai baris NAMA PENERIMA)
+  assert.equal(result.receiver, "LEONARD");
+});
+
+test("resolveTikiArea memakai tabel yang diberikan dan null kalau kode kosong", () => {
+  const table = { "TGR62.00": { kec: "Pagedangan", kota: "Tangerang", prov: "Banten" } };
+  assert.equal(resolveTikiArea(" tgr62.00 ", table).kec, "Pagedangan");
+  assert.equal(resolveTikiArea("XXX99.00", table), null);
+  assert.equal(resolveTikiArea("", table), null);
+});
+
+test("composeTikiAddress tidak mengulang kota yang sudah ada di provinsi", () => {
+  assert.equal(composeTikiAddress({ kec: "", kota: "Jakarta", prov: "DKI Jakarta" }), "DKI Jakarta");
+  assert.equal(composeTikiAddress({ kec: "Pagedangan", kota: "Tangerang", prov: "Banten" }), "Pagedangan, Tangerang, Banten");
+  assert.equal(composeTikiAddress({ kec: "", kota: "Makassar", prov: "Sulawesi Selatan" }), "Makassar, Sulawesi Selatan");
+  assert.equal(composeTikiAddress({}), "");
+});
+
+test("tikiAreaText memuat kecamatan hasil kode tarif supaya filter bisa pakai kecamatan", () => {
+  const item = { destination_city_name: "Banten", consignee_address: "Banten", destination_tariff_code: "TGR62.00" };
+  const text = tikiAreaText(item);
+  assert.match(text, /Pagedangan/);
+  assert.match(text, /Tangerang/);
+  assert.match(text, /Banten/);
+  // kode yang tidak dikenal tetap jatuh ke data mentah TIKI
+  assert.equal(tikiAreaText({ destination_city_name: "DKI Jakarta" }).includes("Jakarta"), true);
 });
 
 test("isFreshTiki hanya true kalau seluruh riwayat data entry (MDE)", () => {

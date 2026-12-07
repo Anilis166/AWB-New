@@ -11,7 +11,7 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261206090440";
+import { getGuestUser } from "./guest.js?v=20261207164955";
 import {
   buildSpxResult,
   buildSpxScanJobs,
@@ -26,7 +26,7 @@ import {
   parseSpxAwbList,
   parseSpxSerialRanges,
   SPX_PREFIXES,
-} from "./spx-data.js?v=20261206090440";
+} from "./spx-data.js?v=20261207164955";
 // ── Constants ──
 const PREFIX = "0046";
 const FIXED_FIELD = "0000";
@@ -1010,15 +1010,15 @@ function applyCourierUI() {
       : "SPX: isi tanggal/jam. Batch (prefix) dicari otomatis; rentang opsional.";
   }
   const kotaLabel = document.getElementById("kotaLabel");
-  if (kotaLabel) kotaLabel.textContent = isTiki ? "PROVINSI TUJUAN" : "KOTA / KECAMATAN TUJUAN";
+  if (kotaLabel) kotaLabel.textContent = isTiki ? "KOTA / KECAMATAN / PROVINSI TUJUAN" : "KOTA / KECAMATAN TUJUAN";
   const kotaHint = document.getElementById("kotaHint");
   if (kotaHint) {
     kotaHint.textContent = isTiki
-      ? "Opsional. TIKI hanya menyediakan provinsi tujuan (bukan kecamatan)."
+      ? "Opsional. Cocok dengan kecamatan/kota/provinsi tujuan (dari kode tarif TIKI; kota besar kadang hanya sampai kota)."
       : "Opsional. Dicocokkan dengan hub + alamat tujuan paket.";
   }
   const kotaInput = document.getElementById("txtKota");
-  if (kotaInput) kotaInput.placeholder = isTiki ? "Misal: Jawa Barat, Riau" : "Misal: Cikarang, Lebak";
+  if (kotaInput) kotaInput.placeholder = isTiki ? "Misal: Pagedangan, Bandung, Jawa Barat" : "Misal: Cikarang, Lebak";
 
   const targetHint = document.getElementById("targetHint");
   if (targetHint) {
@@ -2676,6 +2676,7 @@ function createResultCard(item, hideAwb) {
     <div class="result-card-info-label">INFORMASI PENGIRIMAN</div>
     <div class="result-card-grid">
       <div class="result-field-row"><span class="result-field-label">AWAL CETAK RESI</span><span class="result-field-value value-mono">${escapeXml(createdText || "-")}</span></div>
+      ${item.receiver && item.receiver !== "-" ? `<div class="result-field-row"><span class="result-field-label">NAMA PENERIMA</span><span class="result-field-value">${escapeXml(item.receiver)}</span></div>` : ""}
       ${showMatchRows ? `<div class="result-field-row"><span class="result-field-label">TGL. COCOK</span><span class="result-field-value value-mono">${escapeXml(item.matchDate)}</span></div>
       <div class="result-field-row"><span class="result-field-label">JAM COCOK</span><span class="result-field-value value-mono">${escapeXml(item.matchTime)}</span></div>
       ${item.matchStatus ? `<div class="result-field-row"><span class="result-field-label">STATUS SAAT COCOK</span><span class="result-field-value">${escapeXml(item.matchStatus)}${item.matchNote ? ` — ${escapeXml(item.matchNote)}` : ""}</span></div>` : ""}` : ""}

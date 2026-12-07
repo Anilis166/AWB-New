@@ -13,7 +13,39 @@
 // checkpoint gerakan tidak pernah dianggap waktu cetak.
 // ═══════════════════════════════════════════════════════════
 
+import { TIKI_AREA } from "./tiki-area.js";
+
 export const normalizeTikiResi = (value) => String(value ?? "").replace(/[^\d]/g, "");
+
+// ── Kecamatan tujuan dari kode tarif ───────────────────
+// TIKI hanya memberi `destination_tariff_code` (mis. TGR62.00); kecamatan
+// tidak ada di respons mana pun dan tidak ada lookup balik di API TIKI.
+// Tabel `TIKI_AREA` dibangun sekali oleh scripts/build-tiki-area.mjs dari
+// pencarian nama di tiki.id/api/area-tariff. Kode yang dipakai beberapa
+// kecamatan (mis. UPG01.00 = seluruh Kota Makassar) sengaja dibiarkan tanpa
+// kecamatan — menebak kecamatan lebih buruk daripada kosong.
+export function resolveTikiArea(code, table = TIKI_AREA) {
+  const raw = String(code ?? "").trim().toUpperCase();
+  if (!raw) return null;
+  return table[raw] || null;
+}
+
+// Susun alamat tujuan: kecamatan, kota, provinsi — tanpa duplikasi
+// (kota "Jakarta" tidak diulang kalau provinsinya "DKI Jakarta").
+export function composeTikiAddress({ kec, kota, prov } = {}) {
+  const parts = [];
+  const push = (value, { skipIfInside = "" } = {}) => {
+    const text = String(value ?? "").trim();
+    if (!text) return;
+    if (skipIfInside && skipIfInside.toLowerCase().includes(text.toLowerCase())) return;
+    if (parts.some((p) => p.toLowerCase() === text.toLowerCase())) return;
+    parts.push(text);
+  };
+  push(kec);
+  push(kota, { skipIfInside: prov });
+  push(prov);
+  return parts.join(", ");
+}
 
 export function parseTikiAwbList(value) {
   const seen = new Map();
@@ -100,7 +132,8 @@ export function matchTikiPrint(item, targetDate, timeRange = null, toleranceMinu
 }
 
 // Ubah satu entri TIKI → bentuk kartu hasil yang dipakai UI/ekspor.
-export function buildTikiResult(item) {
+// `area` opsional (untuk tes); default-nya hasil resolve kode tarif tujuan.
+export function buildTikiResult(item, area = undefined) {
   const created = parseTikiDateTime(item?.sys_created_on);
   const history = Array.isArray(item?.history) ? [...item.history] : [];
   history.sort((a, b) => (tikiEpoch(b?.entry_date) || 0) - (tikiEpoch(a?.entry_date) || 0));
@@ -110,6 +143,14 @@ export function buildTikiResult(item) {
   const destination = String(item?.destination_city_name || "").trim();
   const address = String(item?.consignee_address || "").trim();
 
+  const resolved = area === undefined ? resolveTikiArea(item?.destination_tariff_code) : area;
+  const kecamatan = String(resolved?.kec || "").trim();
+  const kota = String(resolved?.kota || "").trim();
+  const provinsi = String(resolved?.prov || "").trim() || destination;
+  const areaText = composeTikiAddress({ kec: kecamatan, kota, prov: provinsi });
+  // TUJUAN = kota/kecamatan kalau bisa dipetakan, kalau tidak provinsi dari TIKI.
+  const destinationName = kota && !provinsi.toLowerCase().includes(kota.toLowerCase()) ? kota : provinsi;
+
   return {
     awb: String(item?.cnno || ""),
     status: latest ? humanizeTikiStatus(latest.status) : "Belum ada status",
@@ -118,9 +159,11 @@ export function buildTikiResult(item) {
     createdDate: created?.date || "-",
     createdTime: created?.time || "-",
     createdStatus: String(history.find((h) => tikiEpoch(h?.entry_date) === tikiEpoch(item?.sys_created_on))?.status || "MDE 01"),
-    destination: destination || "-",
-    destinationAddress: address || "-",
-    destinationArea: [destination, address].filter(Boolean).join(", "),
+    destination: destinationName || "-",
+    destinationAddress: areaText || address || "-",
+    destinationArea: areaText || [destination, address].filter(Boolean).join(", "),
+    destinationKecamatan: kecamatan,
+    destinationProvince: provinsi,
     orderId: String(item?.sender_reference || ""),
     tanggal: created?.date || "-",
     jam: created?.time || "-",
@@ -151,7 +194,18 @@ export function buildTikiResult(item) {
 // ikut: paket yang hanya transit di Bandung bukan berarti tujuannya Bandung —
 // aturan yang sama dengan "gerakan bukan waktu cetak".
 export function tikiAreaText(item) {
-  return [item?.destination_city_name, item?.consignee_address, item?.destination_tariff_code]
+  // Kecamatan/kota hasil resolve kode tarif ikut dicocokkan, supaya user bisa
+  // memfilter dengan kecamatan (mis. "Pagedangan") yang tampil di kartu —
+  // payload TIKI mentah hanya berisi provinsi.
+  const area = resolveTikiArea(item?.destination_tariff_code);
+  return [
+    item?.destination_city_name,
+    item?.consignee_address,
+    item?.destination_tariff_code,
+    area?.kec,
+    area?.kota,
+    area?.prov,
+  ]
     .filter(Boolean)
     .join(" ");
 }
