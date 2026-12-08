@@ -11,7 +11,8 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261207164955";
+import { getGuestUser } from "./guest.js?v=20261208055945";
+import { initAuth, getAuthUser, logout } from "./auth.js?v=20261208055945";
 import {
   buildSpxResult,
   buildSpxScanJobs,
@@ -26,7 +27,7 @@ import {
   parseSpxAwbList,
   parseSpxSerialRanges,
   SPX_PREFIXES,
-} from "./spx-data.js?v=20261207164955";
+} from "./spx-data.js?v=20261208055945";
 // ── Constants ──
 const PREFIX = "0046";
 const FIXED_FIELD = "0000";
@@ -164,9 +165,31 @@ function sleep(ms) {
 // INIT
 // ═══════════════════════════════════════════════════════
 document.addEventListener("DOMContentLoaded", () => {
+  // Splash tetap jalan duluan — tidak menunggu auth / ML
   runSplashSequence();
-  initApp();
+  // Tanpa kode akses yang valid, initApp() tidak dipanggil:
+  // yang tampil cuma layar kode akses.
+  initAuth(initApp);
 });
+
+// ═══════════════════════════════════════════════════════
+// LICENSE / AKUN (kode akses dari Google Spreadsheet)
+// ═══════════════════════════════════════════════════════
+function updateLicenseDisplay() {
+  const user = getAuthUser();
+  const el = document.getElementById("licenseBadge");
+  if (!el) return;
+  const name = user?.username || "Guest";
+  el.innerHTML = "<span class='account-dot'></span>" + name;
+  el.classList.add("account-badge");
+  el.title = "Klik untuk logout";
+  el.onclick = () => {
+    if (confirm("Logout dari " + name + "?")) {
+      logout();
+      location.reload();
+    }
+  };
+}
 
 async function initApp() {
   loadSettings();
@@ -178,6 +201,7 @@ async function initApp() {
   log(`Mesin ML dimuat: ${ml.history.length} data | ${Object.keys(ml.cityKdes).length} kota KDE | batas AREA=${ml.getAreaCeiling()}`, "system");
   populateKotaAutocomplete();
   checkProgressOnStartup();
+  updateLicenseDisplay();
 
   // ── Keep-alive: prevent Vercel cold start ──
   // Ping API setiap 5 menit supaya function tetap warm
@@ -2504,8 +2528,7 @@ function deleteProgress() {
 
 async function syncProgressToRedis(data) {
   try {
-    const user = getGuestUser();
-    const uid = user?.username || "guest";
+    const uid = getAuthUser()?.username || getGuestUser()?.username || "guest";
     const key = `progress:${uid}`;
     const value = data ? JSON.stringify(data) : "";
     await fetch("/api/redis", {
@@ -2518,8 +2541,7 @@ async function syncProgressToRedis(data) {
 
 async function loadProgressFromRedis() {
   try {
-    const user = getGuestUser();
-    const uid = user?.username || "guest";
+    const uid = getAuthUser()?.username || getGuestUser()?.username || "guest";
     const key = `progress:${uid}`;
     const resp = await fetch("/api/redis", {
       method: "POST",

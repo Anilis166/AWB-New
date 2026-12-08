@@ -7,6 +7,7 @@ import spxBatchesHandler from "./api/spx-batches.js";
 import spxFeedHandler from "./api/spx-feed.js";
 import tikiScanHandler from "./api/tiki-scan.js";
 import tikiTrackHandler from "./api/tiki-track.js";
+import authHandler from "./api/auth.js";
 
 const port = Number(process.env.PORT || 8001);
 const publicDir = path.resolve("public");
@@ -20,11 +21,12 @@ function send(res, status, body, contentType = "application/json") {
 }
 
 // Adaptor minimal: handler Vercel pakai req.query + res.status().json().
-function createAdapter(req, res, url) {
+function createAdapter(req, res, url, body) {
   const adapter = {
     query: Object.fromEntries(url.searchParams.entries()),
     method: req.method,
     headers: req.headers,
+    body,
     status(code) {
       res.statusCode = code;
       return adapter;
@@ -43,8 +45,21 @@ function createAdapter(req, res, url) {
   return adapter;
 }
 
+async function readJsonBody(req) {
+  const chunks = [];
+  for await (const chunk of req) chunks.push(chunk);
+  const raw = Buffer.concat(chunks).toString("utf8");
+  if (!raw) return undefined;
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return raw;
+  }
+}
+
 async function runHandler(handler, req, res, url) {
-  const adapter = createAdapter(req, res, url);
+  const body = req.method === "POST" ? await readJsonBody(req) : undefined;
+  const adapter = createAdapter(req, res, url, body);
   try {
     return await handler(adapter, adapter);
   } catch (error) {
@@ -55,7 +70,7 @@ async function runHandler(handler, req, res, url) {
 const server = http.createServer(async (req, res) => {
   const url = new URL(req.url, `http://${req.headers.host}`);
   res.setHeader("Access-Control-Allow-Origin", "*");
-  res.setHeader("Access-Control-Allow-Methods", "GET, OPTIONS");
+  res.setHeader("Access-Control-Allow-Methods", "GET, POST, OPTIONS");
   res.setHeader("Access-Control-Allow-Headers", "Content-Type");
   if (req.method === "OPTIONS") {
     res.writeHead(204);
@@ -78,6 +93,9 @@ const server = http.createServer(async (req, res) => {
   }
   if (url.pathname === "/api/tiki-track") {
     return runHandler(tikiTrackHandler, req, res, url);
+  }
+  if (url.pathname === "/api/auth") {
+    return runHandler(authHandler, req, res, url);
   }
 
   const requested = url.pathname === "/" ? "/index.html" : url.pathname;

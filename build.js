@@ -44,6 +44,10 @@ if (fs.existsSync(appJsPath)) {
     /from\s+["']\.\/spx-data\.js(?:\?[^"']*)?["']/g,
     `from "./spx-data.js?v=${buildId}"`
   );
+  appContent = appContent.replace(
+    /from\s+["']\.\/auth\.js(?:\?[^"']*)?["']/g,
+    `from "./auth.js?v=${buildId}"`
+  );
   fs.writeFileSync(appJsPath, appContent, 'utf8');
   console.log(`Updated app.js module imports with cache-busting ?v=${buildId}`);
 }
