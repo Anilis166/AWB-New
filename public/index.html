@@ -11,7 +11,7 @@
   <link rel="preconnect" href="https://fonts.googleapis.com">
   <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
   <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@400;500;600;700&family=Inter:wght@400;500;600&family=Fira+Code:wght@400;500;600;700&display=swap" rel="stylesheet">
-  <link rel="stylesheet" href="style.css?v=20261208055945">
+  <link rel="stylesheet" href="style.css?v=20261208062232">
   <link rel="stylesheet" href="carrier.css">
 
   <!-- ========================================== -->
@@ -161,7 +161,7 @@
     </div>
     <div class="splash-segbar" id="splashSegbar"></div>
     <!-- Footer -->
-    <div class="splash-footer">v2.1.0 WEB &nbsp;•&nbsp; build 2026.12.08 05:59</div>
+    <div class="splash-footer">v2.1.0 WEB &nbsp;•&nbsp; build 2026.12.08 06:22</div>
   </div>
 </div>
 
@@ -187,12 +187,11 @@
   <aside id="sidebar" class="sidebar">
     <div class="sidebar-scroll">
 
-      <!-- Group 0: Ekspedisi -->
+      <!-- Group 0: Ekspedisi (web ini TIKI-only, tidak ada pilihan lain) -->
       <div class="sidebar-group">
         <label class="field-label">EKSPEDISI</label>
         <div class="segmented-control" id="courierSelector">
-          <button class="seg-btn active" data-courier="tiki">TIKI</button>
-          <button class="seg-btn" data-courier="spx">SPX</button>
+          <button class="seg-btn active" data-courier="tiki" title="Web ini khusus TIKI">TIKI</button>
         </div>
         <p class="field-hint" id="courierHint">TIKI: isi tanggal/jam, hasil keluar sendiri. Tidak perlu prefix/rentang.</p>
       </div>
@@ -371,7 +370,7 @@
   </div>
 </div>
 
-<script type="module" src="app.js?v=20261208055945"></script>
+<script type="module" src="app.js?v=20261208062232"></script>
 <script>
   // Unregister semua service worker yang aktif — SW bikin loop refresh
   if ('serviceWorker' in navigator) {

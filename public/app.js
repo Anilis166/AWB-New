@@ -11,8 +11,8 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261208055945";
-import { initAuth, getAuthUser, logout } from "./auth.js?v=20261208055945";
+import { getGuestUser } from "./guest.js?v=20261208062232";
+import { initAuth, getAuthUser, logout } from "./auth.js?v=20261208062232";
 import {
   buildSpxResult,
   buildSpxScanJobs,
@@ -27,7 +27,7 @@ import {
   parseSpxAwbList,
   parseSpxSerialRanges,
   SPX_PREFIXES,
-} from "./spx-data.js?v=20261208055945";
+} from "./spx-data.js?v=20261208062232";
 // ── Constants ──
 const PREFIX = "0046";
 const FIXED_FIELD = "0000";
@@ -194,7 +194,13 @@ function updateLicenseDisplay() {
 async function initApp() {
   loadSettings();
   applyTheme(settings.theme);
-  COURIER = settings.courier === "spx" ? "spx" : "tiki";
+  // Web ini TIKI-only: apa pun yang tersimpan di settings lama (mis. "spx"),
+  // kurir selalu dikunci ke TIKI.
+  COURIER = "tiki";
+  if (settings.courier !== "tiki") {
+    settings.courier = "tiki";
+    saveSettings();
+  }
   applyCourierUI();
   ml = await AwbMlEngine.loadWithSeed();
   log("Siap. Kurir: " + COURIER, "info");
@@ -999,7 +1005,9 @@ async function btnSpxRandomClick() {
 // ═══════════════════════════════════════════════════════
 
 function setCourier(name) {
-  COURIER = name === "spx" ? "spx" : "tiki";
+  // TIKI-only: SPX tidak bisa diaktifkan dari UI maupun kode lain.
+  if (name !== "tiki") return;
+  COURIER = "tiki";
   settings.courier = COURIER;
   saveSettings();
   applyCourierUI();
