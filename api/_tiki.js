@@ -18,7 +18,8 @@ import crypto from "node:crypto";
 import { buildTikiResult, isFreshTiki, tikiAreaText, tikiEpoch } from "../public/tiki-data.js";
 import { matchDestination } from "../public/helpers.js";
 
-const TIKI_INFO_URL = "https://my.tiki.id/api/android/v4/connote/information";
+const TIKI_INFO_URL =
+  process.env.TIKI_INFO_URL || "https://my.tiki.id/api/android/v4/connote/information";
 const TIKI_SECRET =
   process.env.TIKI_JWT_SECRET ||
   "xMhdbrzkML2Scqu4K5CiUf7xwxQNH6PzttZqJeniTiONlh6xPvEToT1GMj6Dlyb19qhbMDZSX08NyBNXIEGLan1QGhcDtFTE0jk1";
@@ -152,20 +153,105 @@ async function tikiTimestamp(cnno) {
 }
 
 // ── Ujung data (nomor terakhir yang sudah terbit) ───────
-let _tail = null; // { num, ts, at }
+const TAIL_TTL_MS = 30 * 60_000;
+const TAIL_FORCE_GAP_MS = 120_000;
+// Laju terukur: 660113000000 (2026-11-24 17:20) → 660113701750 (2026-12-12 14:30)
+// = 701.750 nomor / 17,9 hari ≈ 39.250/hari. Tebakan sengaja di ATAS ujung data
+// (margin 1,3 + 2.000) supaya batas atas pencarian tidak pernah menutup data baru.
+const NUMBERS_PER_DAY = 39_250;
+const TAIL_MARGIN = 1.3;
 
-export async function tikiTail() {
-  if (_tail && Date.now() - _tail.at < 30 * 60_000) return _tail;
-  let lo = NUMBER_MIN;
-  let hi = NUMBER_MAX;
+// Nomor yang PASTI ada (resi nyata, cetak 2026-12-11 01:03). Sentinel: kalau
+// nomor ini pun dibalas kosong, TIKI sedang menolak/membatasi permintaan dari
+// server ini — bukan berarti "nomor belum terbit".
+export const TIKI_SENTINEL = 660113641789;
+
+let _tail = null; // { num, ts, at } — HANYA tail yang sudah divalidasi
+let _tailForceAt = 0;
+let _tailFailAt = 0;
+
+// Perkiraan nomor ujung data sekarang: jangkar terbaru + laju harian.
+export function tikiTailEstimate(now = Date.now()) {
+  const anchor = TIKI_ANCHORS[TIKI_ANCHORS.length - 1];
+  const days = Math.max(0, (now - anchor.ts) / 86_400_000);
+  return Math.min(NUMBER_MAX, anchor.n + 1 + Math.round(days * NUMBERS_PER_DAY * TAIL_MARGIN) + 2_000);
+}
+
+function blindError() {
+  const error = new Error(
+    "TIKI tidak membalas resi yang seharusnya ada, jadi ujung data tidak bisa dipastikan " +
+      "(permintaan dari server ini kemungkinan sedang dibatasi/diblokir sementara). Coba lagi beberapa saat lagi.",
+  );
+  error.code = "BLIND";
+  return error;
+}
+
+// Nomor terakhir yang masih ada di bracket [lo, hi]; `lo` wajib nomor nyata.
+async function bisectLastExisting(lo, loTs, hi) {
+  let ts = loTs;
   while (lo + 1 < hi) {
     const mid = Math.floor((lo + hi) / 2);
-    const { item } = await tikiTimestamp(mid);
-    if (item) lo = mid;
-    else hi = mid;
+    const probe = await tikiTimestamp(mid);
+    if (probe.item) {
+      lo = mid;
+      if (Number.isFinite(probe.ts)) ts = probe.ts;
+    } else {
+      hi = mid;
+    }
   }
-  const last = await tikiTimestamp(lo);
-  _tail = { num: lo, ts: last.ts, at: Date.now() };
+  return { num: lo, ts };
+}
+
+export async function tikiTail({ force = false } = {}) {
+  if (!force && _tail && Date.now() - _tail.at < TAIL_TTL_MS) return _tail;
+  // Pencarian tail itu ~30 request; jangan ulangi tiap panggilan saat TIKI buta.
+  if (!force && _tailFailAt && Date.now() - _tailFailAt < 60_000) throw blindError();
+
+  const anchor = TIKI_ANCHORS[TIKI_ANCHORS.length - 1];
+  const estimate = Math.max(anchor.n + 2, tikiTailEstimate());
+  let found = await bisectLastExisting(anchor.n, anchor.ts, estimate);
+  // Batas atas ternyata masih berisi (data terbit lebih cepat dari perkiraan):
+  // lebarkan sekali, jangan pernah menyimpulkan "sudah tidak ada data" dari itu.
+  if (found.num >= estimate - 1) {
+    const wider = Math.min(NUMBER_MAX, estimate + Math.max(50_000, Math.round((estimate - anchor.n) * 0.5)));
+    if (wider > estimate) found = await bisectLastExisting(found.num, found.ts, wider);
+  }
+
+  // Ujung data ~100% padat, tapi beberapa nomor bisa bolong: maju sedikit dan
+  // berhenti setelah 10 nomor kosong berurutan.
+  let { num, ts } = found;
+  for (let step = 0, misses = 0; step < 40 && misses < 10; step++) {
+    const probe = await tikiTimestamp(num + 1);
+    if (!probe.item) {
+      misses++;
+      continue;
+    }
+    misses = 0;
+    num += 1;
+    if (Number.isFinite(probe.ts)) ts = probe.ts;
+  }
+
+  if (num === anchor.n) {
+    // Tidak satu pun nomor di atas jangkar terbaru ada, padahal hari sudah lewat.
+    const sentinel = await tikiTimestamp(TIKI_SENTINEL);
+    if (!sentinel.item) {
+      _tail = null;
+      _tailFailAt = Date.now();
+      throw blindError();
+    }
+    ts = anchor.ts; // TIKI sehat, memang belum ada terbitan baru
+  }
+
+  // Jangan pernah meng-cache tail tanpa jam: `formatWibDate(null)` tampil "-"
+  // dan seluruh pencarian tanggal baru jadi "belum terbit" selama 30 menit.
+  if (!Number.isFinite(num) || !Number.isFinite(ts)) {
+    _tail = null;
+    _tailFailAt = Date.now();
+    throw blindError();
+  }
+
+  _tail = { num, ts, at: Date.now() };
+  _tailFailAt = 0;
   return _tail;
 }
 
@@ -193,8 +279,16 @@ async function _firstAtOrAfter(target) {
     hi = above.n;
     hiTs = above.ts;
   } else {
-    const tail = await tikiTail();
-    if (!tail?.ts || tail.ts < target) return null;
+    let tail = await tikiTail();
+    // Cache 30 menit tidak boleh dipakai untuk membuktikan cetakan TERBARU belum
+    // ada: kalau target lebih baru dari ujung data yang di-cache, segarkan dulu
+    // (maksimal sekali per 2 menit). Tanpa ini pencarian jam berjalan bisa
+    // menjawab "belum terbit" padahal resinya sudah dicetak beberapa menit lalu.
+    if (tail.ts < target && target <= Date.now() && Date.now() - _tailForceAt > TAIL_FORCE_GAP_MS) {
+      _tailForceAt = Date.now();
+      tail = await tikiTail({ force: true });
+    }
+    if (tail.ts < target) return null; // benar-benar belum terbit
     hi = tail.num;
     hiTs = tail.ts;
   }
@@ -289,6 +383,20 @@ export async function scanTikiWindow({
   if (!window) throw new Error("Tanggal harus YYYY-MM-DD atau YYYY-MM.");
 
   const startedAt = Date.now();
+  // Tanggal/jam yang belum berjalan tidak mungkin punya cetakan: jangan panggil
+  // TIKI sama sekali (hemat kuota) dan katakan apa adanya.
+  if (window.startMs > startedAt) {
+    return {
+      rows: [],
+      scanned: 0,
+      startNumber: null,
+      nextStart: null,
+      exhausted: true,
+      window,
+      note: `Tanggal ${date}${timeRange ? " jam itu" : ""} belum berjalan (sekarang ${formatWibDate(startedAt)} WIB) — belum ada resi yang dicetak.`,
+    };
+  }
+
   const from = Number.isFinite(Number(startNumber)) && Number(startNumber) > 0
     ? Number(startNumber)
     : await tikiFirstAtOrAfter(window.start);
@@ -296,6 +404,10 @@ export async function scanTikiWindow({
   if (!from) {
     const earliest = TIKI_ANCHORS[0];
     const latest = await tikiTail();
+    if (!Number.isFinite(latest?.ts)) {
+      // Jangan pernah tampil "data sampai -": lebih baik gagal terang-terangan.
+      throw new Error("Ujung data TIKI tidak bisa dipastikan saat ini. Coba lagi beberapa saat lagi.");
+    }
     const note = window.start < earliest.ts
       ? `TIKI belum punya data sedini ${date} (data pertama ${formatWibDate(earliest.ts)}).`
       : `TIKI baru punya data sampai ${formatWibDate(latest.ts)} — ${date} belum terbit.`;
@@ -308,6 +420,8 @@ export async function scanTikiWindow({
   let cursor = from;
   let stoppedAtWindowEnd = false;
   const deadline = startedAt + SCAN_DEADLINE_MS;
+  // Jam yang belum terjadi tidak perlu dipindai: cetakan tidak pernah di masa depan.
+  const endLimit = Math.min(window.end, Date.now());
 
   while (
     rows.length < limit &&
@@ -330,7 +444,7 @@ export async function scanTikiWindow({
       gaps = 0;
       const epoch = tikiEpoch(item.sys_created_on);
       if (!epoch) continue;
-      if (epoch > window.end) {
+      if (epoch > endLimit) {
         stoppedAtWindowEnd = true;
         break;
       }
@@ -344,7 +458,10 @@ export async function scanTikiWindow({
   }
 
   const quotaHit = _quota.remaining !== null && _quota.remaining <= QUOTA_RESERVE;
-  const exhausted = stoppedAtWindowEnd;
+  // Berhenti karena jendela benar-benar sudah tutup (bukan karena jam sekarang):
+  // kalau jendela masih berjalan, hasil kosong belum final — biarkan "Lanjut".
+  const windowClosed = endLimit >= window.end;
+  const exhausted = stoppedAtWindowEnd && windowClosed;
   return {
     rows,
     scanned,

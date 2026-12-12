@@ -15,6 +15,7 @@ import {
   tikiEpoch,
 } from "./public/tiki-data.js";
 import { tikiWindow } from "./api/_tiki.js";
+import { parseTimeRange } from "./public/helpers.js";
 
 // Fixture nyata dari mobile API TIKI (resi 660021312345).
 const SAMPLE = {
@@ -142,4 +143,13 @@ test("tikiWindow: bulan penuh & tanggal tidak valid", () => {
   assert.equal(window.end, Date.parse("2026-11-30T23:59:59+07:00"));
   assert.equal(tikiWindow("2026-13", null), null);
   assert.equal(tikiWindow("20-11-20", null), null);
+});
+
+test("parseTimeRange menerima rentang sepanjang hari 00:00-23:59", () => {
+  // `00:00` = 0 menit itu falsy; cek truthy dulu pernah menolak rentang ini.
+  assert.deepEqual(parseTimeRange("00:00-23:59"), { start: 0, end: 1439 });
+  assert.deepEqual(parseTimeRange("00:00"), { start: 0, end: 0 });
+  assert.deepEqual(parseTimeRange("13:00-11:00"), { start: 660, end: 780 });
+  assert.equal(parseTimeRange(""), null);
+  assert.equal(parseTimeRange("24:00-01:00"), null);
 });

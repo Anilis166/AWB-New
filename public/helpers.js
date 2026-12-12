@@ -281,11 +281,13 @@ function dateMatchesSingleExact(ts, targetDate, timeRange) {
 export function parseTimeRange(input) {
   if (!input || input.trim() === "") return null;
   const parts = input.split("-").map(s => s.trim());
-  if (!tryParseMinutes(parts[0])) return null;
+  // `00:00` = 0 menit = falsy: jangan pakai cek truthy, atau rentang
+  // "00:00-23:59" (sepanjang hari) ditolak dengan "time harus HH:mm".
   const start = tryParseMinutes(parts[0]);
+  if (start === null) return null;
   const endText = parts.length > 1 ? parts[1] : parts[0];
-  if (!tryParseMinutes(endText)) return null;
   const end = tryParseMinutes(endText);
+  if (end === null) return null;
   return { start: Math.min(start, end), end: Math.max(start, end) };
 }
 

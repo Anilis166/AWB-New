@@ -11,8 +11,8 @@ import {
   buildDestination, buildOrigin, matchDestination, getBiteshipDiag,
   createBiteshipRow, escapeXml, cleanCity
 } from "./helpers.js";
-import { getGuestUser } from "./guest.js?v=20261208062232";
-import { initAuth, getAuthUser, logout } from "./auth.js?v=20261208062232";
+import { getGuestUser } from "./guest.js?v=20261212080111";
+import { initAuth, getAuthUser, logout } from "./auth.js?v=20261212080111";
 import {
   buildSpxResult,
   buildSpxScanJobs,
@@ -27,7 +27,7 @@ import {
   parseSpxAwbList,
   parseSpxSerialRanges,
   SPX_PREFIXES,
-} from "./spx-data.js?v=20261208062232";
+} from "./spx-data.js?v=20261212080111";
 // ── Constants ──
 const PREFIX = "0046";
 const FIXED_FIELD = "0000";
@@ -205,7 +205,6 @@ async function initApp() {
   ml = await AwbMlEngine.loadWithSeed();
   log("Siap. Kurir: " + COURIER, "info");
   log(`Mesin ML dimuat: ${ml.history.length} data | ${Object.keys(ml.cityKdes).length} kota KDE | batas AREA=${ml.getAreaCeiling()}`, "system");
-  populateKotaAutocomplete();
   checkProgressOnStartup();
   updateLicenseDisplay();
 
@@ -2908,40 +2907,8 @@ function flushLogQueue() {
 }
 
 // ═══════════════════════════════════════════════════════
-// KOTA AUTOCOMPLETE — populate datalist from ML data
+// KOTA: diisi manual oleh user — saran otomatis (datalist Jakarta) dihapus
 // ═══════════════════════════════════════════════════════
-function populateKotaAutocomplete() {
-  const datalist = document.getElementById("kotaList");
-  if (!datalist || !ml) return;
-
-  const suggestions = new Set();
-
-  // 1. From cityKdes keys (normalized — convert to Title Case)
-  for (const key of Object.keys(ml.cityKdes)) {
-    const title = key.replace(/\b\w/g, c => c.toUpperCase());
-    suggestions.add(title);
-  }
-
-  // 2. From history destinations (unique full strings)
-  const seenDest = new Set();
-  for (const h of ml.history) {
-    if (!h.destination || seenDest.has(h.destination)) continue;
-    seenDest.add(h.destination);
-    // Extract city part
-    const parts = h.destination.split(",").map(s => s.trim());
-    if (parts.length >= 2) {
-      suggestions.add(parts[parts.length - 1]); // City only
-    } else {
-      suggestions.add(h.destination); // Fallback if no comma
-    }
-  }
-
-  // Build datalist options — filter Jakarta only
-  const sorted = [...suggestions].filter(s => s.toLowerCase().includes("jakarta")).sort();
-  datalist.innerHTML = sorted.map(s => `<option value="${s.replace(/"/g, "&quot;")}">`).join("");
-
-  log(`Autocomplete kota: ${sorted.length} saran dimuat.`, "system");
-}
 
 // ═══════════════════════════════════════════════════════
 // CONCURRENCY HELPERS
